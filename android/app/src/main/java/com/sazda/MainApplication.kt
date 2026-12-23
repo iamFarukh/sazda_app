@@ -1,6 +1,12 @@
 package com.sazda
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import com.facebook.react.bridge.RuntimeExecutor
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -28,8 +34,23 @@ class MainApplication : Application(), ReactApplication {
   override fun onCreate() {
     super.onCreate()
     loadReactNative(this)
+    ContextCompat.registerReceiver(
+      this,
+      object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          if (intent.action != Intent.ACTION_TIMEZONE_CHANGED) return
+          val react = reactHost.currentReactContext ?: return
+          resetTimeZone(react.runtimeExecutor ?: return)
+          react.emitDeviceEvent("SazdaTimeZoneChanged")
+        }
+      },
+      IntentFilter(Intent.ACTION_TIMEZONE_CHANGED),
+      ContextCompat.RECEIVER_NOT_EXPORTED,
+    )
     schedulePrayerWidgetMaintenance()
   }
+
+  private external fun resetTimeZone(executor: RuntimeExecutor)
 
   private fun schedulePrayerWidgetMaintenance() {
     val constraints = Constraints.Builder().build()

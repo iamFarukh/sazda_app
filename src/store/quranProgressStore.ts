@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware';
 import type { FirestoreQuranPayload } from '../services/firebase/userDocument';
 import { writeUserBookmark, deleteUserBookmark } from '../services/firebase/userDocument';
 import type { MushafTheme } from '../services/mushaf/mushafTheme';
-import { useAuthStore } from './authStore';
+import { activeUserId } from '../services/accountScope';
 import { zustandStorage } from '../services/storage';
 
 export type QuranBookmark = {
@@ -35,7 +35,7 @@ type QuranProgressState = {
   /** Surah list reader: Arabic + translation size multiplier (persisted locally). */
   surahReaderFontScale: number;
   /** Surah list reader: paper theme (light / sepia / dark). */
-  surahReaderTheme: MushafTheme;
+  surahReaderTheme: MushafTheme | null;
   /** Rough engagement metric: distinct ayah “visits” while reading (debounced in reader). */
   ayahsEngagedTotal: number;
   /** Last successful Firestore quran write or remote merge (for conflict ordering). */
@@ -43,10 +43,9 @@ type QuranProgressState = {
   _lastCountedAyahKey: string | null;
   setLastRead: (surahNumber: number, ayahNumber: number) => void;
   recordAyahEngagement: (surahNumber: number, ayahNumber: number) => void;
-  touchRecentSurah: (surahNumber: number) => void;
   setShowTranslation: (value: boolean) => void;
   setSurahReaderFontScale: (n: number) => void;
-  setSurahReaderTheme: (t: MushafTheme) => void;
+  setSurahReaderTheme: (t: MushafTheme | null) => void;
   addBookmark: (surahNumber: number, ayahNumber: number) => void;
   removeBookmark: (surahNumber: number, ayahNumber: number) => void;
   isBookmarked: (surahNumber: number, ayahNumber: number) => boolean;
@@ -66,14 +65,21 @@ export const useQuranProgressStore = create<QuranProgressState>()(
       bookmarks: [],
       showTranslation: true,
       surahReaderFontScale: 1,
-      surahReaderTheme: 'light',
+      surahReaderTheme: null,
       ayahsEngagedTotal: 0,
       lastFirestoreWriteMs: 0,
       _lastCountedAyahKey: null,
 
       setLastRead: (surahNumber, ayahNumber) =>
-        set({
-          lastRead: { surahNumber, ayahNumber, updatedAt: Date.now() },
+        set(state => {
+          const updatedAt = Date.now();
+          return {
+            lastRead: { surahNumber, ayahNumber, updatedAt },
+            recentSurahs: [
+              { surahNumber, lastReadAyah: ayahNumber, updatedAt },
+              ...state.recentSurahs.filter(r => r.surahNumber !== surahNumber),
+            ].slice(0, MAX_RECENT),
+          };
         }),
 
       recordAyahEngagement: (surahNumber, ayahNumber) => {
@@ -140,26 +146,8 @@ export const useQuranProgressStore = create<QuranProgressState>()(
 
       markCloudPushed: atMs => set({ lastFirestoreWriteMs: atMs }),
 
-      touchRecentSurah: surahNumber =>
-        set(state => {
-          const now = Date.now();
-          // We don't have the lastReadAyah here necessarily, so we fall back to 1.
-          // However, we look at the existing recentSurahs or lastRead if it matches.
-          let lastReadAyah = 1;
-          const existing = state.recentSurahs.find(n => n.surahNumber === surahNumber);
-          if (existing) {
-            lastReadAyah = existing.lastReadAyah;
-          } else if (state.lastRead?.surahNumber === surahNumber) {
-            lastReadAyah = state.lastRead.ayahNumber;
-          }
-
-          const updatedCurrent: RecentSurah = { surahNumber, lastReadAyah, updatedAt: now };
-          const others = state.recentSurahs.filter(n => n.surahNumber !== surahNumber);
-          return { recentSurahs: [updatedCurrent, ...others].slice(0, MAX_RECENT) };
-        }),
-
       addBookmark: (surahNumber, ayahNumber) => {
-        const uid = useAuthStore.getState().firebaseUser?.uid;
+        const uid = activeUserId();
         const b: QuranBookmark = { surahNumber, ayahNumber, createdAt: Date.now() };
         if (uid) {
           writeUserBookmark(uid, b).catch(() => {});
@@ -175,7 +163,7 @@ export const useQuranProgressStore = create<QuranProgressState>()(
       },
 
       removeBookmark: (surahNumber, ayahNumber) => {
-        const uid = useAuthStore.getState().firebaseUser?.uid;
+        const uid = activeUserId();
         if (uid) {
           deleteUserBookmark(uid, surahNumber, ayahNumber).catch(() => {});
         }

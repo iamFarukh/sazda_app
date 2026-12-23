@@ -1,10 +1,8 @@
 import type { ReactNode } from 'react';
 import { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { Menu } from 'lucide-react-native';
 import { SazdaText } from '../../atoms/SazdaText/SazdaText';
 import { useNavigateMainTab } from '../../../navigation/useNavigateMainTab';
-import { useOpenDrawer } from '../../../navigation/useOpenDrawer';
 import { useProfileStore } from '../../../store/profileStore';
 import { radius } from '../../../theme/radius';
 import { spacing } from '../../../theme/spacing';
@@ -20,7 +18,7 @@ type Props = {
 };
 
 /**
- * Shared top bar for main tab “landing” screens: menu · Sazda · profile (or custom right).
+ * Shared top bar for main tab “landing” screens: Sazda · profile (or custom right).
  */
 export function TabLandingHeader({ rightAccessory, denseBottom }: Props) {
   const { colors: c, scheme } = useThemePalette();
@@ -28,7 +26,6 @@ export function TabLandingHeader({ rightAccessory, denseBottom }: Props) {
     () => createStyles(c, scheme, !!denseBottom),
     [c, scheme, denseBottom],
   );
-  const openDrawer = useOpenDrawer();
   const goTab = useNavigateMainTab();
   const displayName = useProfileStore(s => s.displayName);
   const initial =
@@ -36,13 +33,6 @@ export function TabLandingHeader({ rightAccessory, denseBottom }: Props) {
 
   return (
     <View style={styles.row}>
-      <Pressable
-        onPress={openDrawer}
-        accessibilityRole="button"
-        accessibilityLabel="Open menu"
-        style={({ pressed }) => [styles.iconHit, pressed && styles.pressed]}>
-        <Menu size={22} color={c.primary} strokeWidth={2} />
-      </Pressable>
       <SazdaText variant="titleSm" color="primary" style={styles.brand}>
         Sazda
       </SazdaText>
@@ -71,19 +61,12 @@ function createStyles(c: AppPalette, _scheme: ResolvedScheme, denseBottom: boole
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      /** Horizontal inset comes from parent `ScrollView` / wrapper so menu aligns with page titles. */
+      /** Horizontal inset comes from parent `ScrollView` / wrapper so the title aligns with page titles. */
       paddingHorizontal: 0,
       paddingTop: denseBottom ? spacing.xxs : spacing.sm,
       paddingBottom: denseBottom ? spacing.xxs : spacing.sm,
       minHeight: denseBottom ? 44 : 56,
     },
-    iconHit: {
-      width: 40,
-      height: 40,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    pressed: { opacity: 0.85 },
     brand: {
       fontStyle: 'italic',
       letterSpacing: -0.3,

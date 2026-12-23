@@ -62,7 +62,7 @@ export function isSurahFullyOffline(
 ): boolean {
   if (!m || !isManifestVersionOk(m) || !isManifestEditionOk(m)) return false;
   const e = m.surahs[String(surahNumber)];
-  return Boolean(e?.textComplete && e?.audioComplete);
+  return Boolean(e?.textComplete);
 }
 
 export function countCompleteSurahs(m: OfflineQuranManifest | null): number {
@@ -70,7 +70,7 @@ export function countCompleteSurahs(m: OfflineQuranManifest | null): number {
   let n = 0;
   for (let i = 1; i <= 114; i++) {
     const e = m.surahs[String(i)];
-    if (e?.textComplete && e?.audioComplete) n += 1;
+    if (e?.textComplete) n += 1;
   }
   return n;
 }

@@ -80,6 +80,9 @@ export async function loadMushafPagePayload(page: number): Promise<MushafPagePay
   })();
 
   pagePayloadCache.set(page, promise);
+  void promise.catch(() => {
+    if (pagePayloadCache.get(page) === promise) pagePayloadCache.delete(page);
+  });
   while (pagePayloadCache.size > MAX_CACHE) {
     const first = pagePayloadCache.keys().next().value as number;
     pagePayloadCache.delete(first);

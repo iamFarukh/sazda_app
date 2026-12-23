@@ -73,3 +73,9 @@ yarn-error.log
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+
+# Local configuration and exported conversations
+/.env
+/.env.local
+/.env.*.local
+/chatgpt.md

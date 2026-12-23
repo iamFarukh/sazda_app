@@ -67,7 +67,7 @@ function pruneToWindow(days: PrayerTimesCache['days'], startDayKey: string, roll
 export function ensurePrayerTimesCache(args: EnsureArgs): PrayerTimesCache | null {
   const rollingDays = args.rollingDays ?? 30;
   const locationThresholdKm = args.locationThresholdKm ?? 30;
-  const calc = args.calc ?? defaultPrayerCalcConfig();
+  const calc = args.calc ?? defaultPrayerCalcConfig(args.timezoneId);
 
   const required: Required<EnsureArgs> = {
     latitude: args.latitude,
@@ -147,8 +147,8 @@ export function ensurePrayerTimesCache(args: EnsureArgs): PrayerTimesCache | nul
     savePrayerTimesCache(updated);
     return updated;
   } catch {
-    // Preserve last-known-good cache.
-    return existing;
+    // Preserve the file but never serve another location or calculation.
+    return existing && !shouldRecomputeAll(existing, required) ? existing : null;
   }
 }
 

@@ -60,7 +60,7 @@ class TodayPrayerWidgetProvider : AppWidgetProvider() {
 
             if (jsonString != null) {
                 try {
-                    val json = JSONObject(jsonString)
+                    val json = PrayerWidgetCountdown.resolve(jsonString)
                     val title = json.optString("title", "Today's prayers")
                     val subtitle = json.optString("subtitle", "")
                     val highlight = json.optString("highlight", "")
@@ -151,8 +151,8 @@ class TodayPrayerWidgetProvider : AppWidgetProvider() {
                         }
                     }
 
-                    views.setTextViewText(R.id.widget_subtitle, finalSubtitlePrimary)
-                    views.setTextViewText(R.id.widget_subtitle2, if (isStale && staleLabel.isNotEmpty()) staleLabel else subtitle)
+                    views.setTextViewText(R.id.widget_subtitle, if (isStale) "Times unavailable" else finalSubtitlePrimary)
+                    views.setTextViewText(R.id.widget_subtitle2, if (isStale) staleLabel else if (timeline == null) subtitle else "")
                     views.setTextColor(R.id.widget_subtitle, subtitleColor)
 
                     if (schedule != null) {

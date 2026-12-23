@@ -14,12 +14,14 @@ import {
   usePrayerReminderStore,
   type ReminderDelayMinutes,
 } from '../../store/prayerReminderStore';
-import { getBuiltinAdhanDisplayName, getBuiltinAdhanBundleFile } from '../../constants/adhanBuiltInSounds';
-import { FIVE_DAILY_PRAYERS, type FiveDailyPrayer } from '../../store/prayerTrackerStore';
+import { getBuiltinAdhanDisplayName } from '../../constants/adhanBuiltInSounds';
+import { FIVE_DAILY_PRAYERS } from '../../store/prayerTrackerStore';
 import { prayerDisplayLabel } from '../../utils/prayerDisplayLabel';
 import type { ProfileStackParamList } from '../../navigation/types';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useMemo } from 'react';
+import { requestNotificationPermission } from '../../services/notifications/prayerReminders';
+import { AppAlert } from '../../components/organisms/AppAlert/AppAlert';
 
 type Nav = NativeStackNavigationProp<ProfileStackParamList, 'AdhanSettings'>;
 
@@ -90,7 +92,7 @@ export function AdhanSettingsScreen() {
           <View style={[styles.card, { backgroundColor: c.surfaceContainerLowest }]}>
             <View style={styles.row}>
               <View style={[styles.iconCircle, { backgroundColor: c.primaryContainer }]}>
-                <Volume2 size={24} color={c.onPrimary} />
+                <Volume2 size={24} color={c.onPrimaryContainer} />
               </View>
               <View style={styles.textCol}>
                 <Text style={[styles.rowTitle, { color: c.primary }]}>Enable Adhan</Text>
@@ -98,9 +100,16 @@ export function AdhanSettingsScreen() {
               </View>
               <Switch
                 value={masterEnabled}
-                onValueChange={setMasterEnabled}
+                onValueChange={async value => {
+                  if (value && !(await requestNotificationPermission().catch(() => false))) {
+                    AppAlert.alert('Notifications are off', 'Allow notifications for Sazda in your device settings to enable Adhan.');
+                    return;
+                  }
+                  setMasterEnabled(value);
+                  usePrayerReminderStore.getState().setMasterEnabled(value);
+                }}
                 trackColor={{ false: c.surfaceContainerHighest, true: c.primaryContainer }}
-                thumbColor={masterEnabled ? c.onPrimary : c.surfaceContainerHighest}
+                thumbColor={masterEnabled ? c.onPrimaryContainer : c.surfaceContainerHighest}
               />
             </View>
           </View>
@@ -109,7 +118,7 @@ export function AdhanSettingsScreen() {
         {/* Prayer List */}
         <Animated.View entering={FadeInDown.duration(400).delay(200)} style={styles.section}>
           <Text style={[styles.sectionLabel, { color: c.primary }]}>Prayer sounds</Text>
-          {FIVE_DAILY_PRAYERS.map((prayer, index) => {
+          {FIVE_DAILY_PRAYERS.map((prayer) => {
             const currentSet = byPrayer[prayer];
             const isOn = currentSet.volumeMode !== 'SILENT';
             
@@ -130,20 +139,19 @@ export function AdhanSettingsScreen() {
                     </Text>
                   </View>
                   <View style={[styles.divider, { backgroundColor: c.primary }]} />
-                  <View>
-                    <View style={styles.soundIndicator}>
+                  <View style={styles.soundIndicator}>
                       <Music size={14} color={c.primary} style={{ opacity: 0.6 }} />
                       <Text style={[styles.soundLabel, { color: c.primary }]}>
                         {getSoundLabel(currentSet.soundId)}
                       </Text>
-                    </View>
                   </View>
                 </View>
                 <Switch
+                  accessibilityLabel={`${prayerDisplayLabel(prayer)} Adhan sound`}
                   value={isOn}
                   onValueChange={(val) => setPrayerVolumeMode(prayer, val ? 'LOUD' : 'SILENT')}
                   trackColor={{ false: c.surfaceContainerHighest, true: c.primary }}
-                  thumbColor={c.onPrimary}
+                  thumbColor={c.onPrimaryContainer}
                 />
               </Pressable>
             );
@@ -162,20 +170,20 @@ export function AdhanSettingsScreen() {
               <Pressable 
                 onPress={() => setGlobalMode('LOUD')}
                 style={({ pressed }) => [styles.segmentBtn, pressed && { opacity: 0.8 }, computedGlobalMode === 'LOUD' && { backgroundColor: c.primaryContainer }]}>
-                <Volume2 size={20} color={computedGlobalMode === 'LOUD' ? c.onPrimary : c.primary} opacity={computedGlobalMode === 'LOUD' ? 1 : 0.7} />
-                <Text style={[styles.segmentText, { color: computedGlobalMode === 'LOUD' ? c.onPrimary : c.primary, opacity: computedGlobalMode === 'LOUD' ? 1 : 0.7 }]}>LOUD</Text>
+                <Volume2 size={20} color={computedGlobalMode === 'LOUD' ? c.onPrimaryContainer : c.primary} opacity={computedGlobalMode === 'LOUD' ? 1 : 0.9} />
+                <Text style={[styles.segmentText, { color: computedGlobalMode === 'LOUD' ? c.onPrimaryContainer : c.primary, opacity: computedGlobalMode === 'LOUD' ? 1 : 0.9 }]}>LOUD</Text>
               </Pressable>
               <Pressable 
                 onPress={() => setGlobalMode('SOFT')}
                 style={({ pressed }) => [styles.segmentBtn, pressed && { opacity: 0.8 }, computedGlobalMode === 'SOFT' && { backgroundColor: c.primaryContainer }]}>
-                <Volume1 size={20} color={computedGlobalMode === 'SOFT' ? c.onPrimary : c.primary} opacity={computedGlobalMode === 'SOFT' ? 1 : 0.7} />
-                <Text style={[styles.segmentText, { color: computedGlobalMode === 'SOFT' ? c.onPrimary : c.primary, opacity: computedGlobalMode === 'SOFT' ? 1 : 0.7 }]}>SOFT</Text>
+                <Volume1 size={20} color={computedGlobalMode === 'SOFT' ? c.onPrimaryContainer : c.primary} opacity={computedGlobalMode === 'SOFT' ? 1 : 0.9} />
+                <Text style={[styles.segmentText, { color: computedGlobalMode === 'SOFT' ? c.onPrimaryContainer : c.primary, opacity: computedGlobalMode === 'SOFT' ? 1 : 0.9 }]}>SOFT</Text>
               </Pressable>
               <Pressable 
                 onPress={() => setGlobalMode('SILENT')}
                 style={({ pressed }) => [styles.segmentBtn, pressed && { opacity: 0.8 }, computedGlobalMode === 'SILENT' && { backgroundColor: c.primaryContainer }]}>
-                <VolumeX size={20} color={computedGlobalMode === 'SILENT' ? c.onPrimary : c.primary} opacity={computedGlobalMode === 'SILENT' ? 1 : 0.7} />
-                <Text style={[styles.segmentText, { color: computedGlobalMode === 'SILENT' ? c.onPrimary : c.primary, opacity: computedGlobalMode === 'SILENT' ? 1 : 0.7 }]}>SILENT</Text>
+                <VolumeX size={20} color={computedGlobalMode === 'SILENT' ? c.onPrimaryContainer : c.primary} opacity={computedGlobalMode === 'SILENT' ? 1 : 0.9} />
+                <Text style={[styles.segmentText, { color: computedGlobalMode === 'SILENT' ? c.onPrimaryContainer : c.primary, opacity: computedGlobalMode === 'SILENT' ? 1 : 0.9 }]}>SILENT</Text>
               </Pressable>
             </View>
           </View>
@@ -201,8 +209,8 @@ export function AdhanSettingsScreen() {
                     style={[
                       styles.segmentText,
                       {
-                        color: adhanDelayMinutes === min ? c.onPrimary : c.primary,
-                        opacity: adhanDelayMinutes === min ? 1 : 0.7,
+                        color: adhanDelayMinutes === min ? c.onPrimaryContainer : c.primary,
+                        opacity: adhanDelayMinutes === min ? 1 : 0.9,
                       },
                     ]}>
                     {min === 0 ? '0m' : `+${min}m`}
@@ -233,8 +241,8 @@ export function AdhanSettingsScreen() {
                     style={[
                       styles.segmentText,
                       {
-                        color: reminderDelayMinutes === min ? c.onPrimary : c.primary,
-                        opacity: reminderDelayMinutes === min ? 1 : 0.7,
+                        color: reminderDelayMinutes === min ? c.onPrimaryContainer : c.primary,
+                        opacity: reminderDelayMinutes === min ? 1 : 0.9,
                       },
                     ]}>
                     {min}m
@@ -264,7 +272,7 @@ export function AdhanSettingsScreen() {
                   value={followUpByPrayer[prayer]}
                   onValueChange={v => setFollowUpEnabled(prayer, v)}
                   trackColor={{ false: c.surfaceContainerHighest, true: c.primary }}
-                  thumbColor={c.onPrimary}
+                  thumbColor={c.onPrimaryContainer}
                 />
               </View>
             ))}
@@ -282,7 +290,7 @@ export function AdhanSettingsScreen() {
               value={vibrationEnabled}
               onValueChange={setVibrationEnabled}
               trackColor={{ false: c.surfaceContainerHighest, true: c.primary }}
-              thumbColor={c.onPrimary}
+              thumbColor={c.onPrimaryContainer}
             />
           </View>
 
@@ -371,7 +379,7 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 1.1,
     marginBottom: spacing.sm,
-    opacity: 0.65,
+    opacity: 0.9,
   },
   prayerRow: {
     flexDirection: 'row',
@@ -383,6 +391,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   prayerRowLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
@@ -401,16 +410,16 @@ const styles = StyleSheet.create({
     opacity: 0.1,
   },
   soundIndicator: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    opacity: 0.8,
   },
   soundLabel: {
+    flexShrink: 1,
     fontFamily: fontFamilies.body,
     fontSize: 12,
     fontWeight: '600',
-    opacity: 0.8,
   },
   segmentControl: {
     flexDirection: 'row',

@@ -5,7 +5,7 @@ import type { ZakatCycle, ZakatPayment, ZakatPaymentCategory } from '../features
 import { validateCycleTotalPaise, validatePaymentAmountPaise } from '../features/zakat/derive';
 import { zustandStorage } from '../services/storage';
 import { deleteZakatCycleRemote, deleteZakatPaymentRemote } from '../services/firebase/zakatFirestore';
-import { scheduleZakatCloudSync } from '../services/zakatCloudSync';
+import { scheduleZakatCloudSync } from '../services/firebase/zakatCloudSync';
 
 
 type State = {
@@ -152,7 +152,8 @@ export const useZakatStore = create<State>()(
       deleteCycle: async (cycleId, uid) => {
         const payments = Object.values(get().paymentsById).filter(p => p.cycleId === cycleId);
         set(s => {
-          const { [cycleId]: _, ...restC } = s.cyclesById;
+          const restC = { ...s.cyclesById };
+          delete restC[cycleId];
           const restP = { ...s.paymentsById };
           payments.forEach(p => {
             delete restP[p.id];
@@ -221,7 +222,8 @@ export const useZakatStore = create<State>()(
 
       deletePayment: async (paymentId, uid) => {
         set(s => {
-          const { [paymentId]: _, ...rest } = s.paymentsById;
+          const rest = { ...s.paymentsById };
+          delete rest[paymentId];
           return { paymentsById: rest };
         });
         if (uid) {

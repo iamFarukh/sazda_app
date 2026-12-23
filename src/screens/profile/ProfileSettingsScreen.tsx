@@ -41,6 +41,8 @@ function ThemeChip({
 }) {
   return (
     <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
       onPress={onPress}
       style={({ pressed }) => [
         styles.chip,
@@ -53,7 +55,7 @@ function ThemeChip({
       <Text
         style={[
           styles.chipText,
-          { color: selected ? c.secondaryContainer : c.onSurfaceVariant },
+          { color: selected ? c.onPrimaryContainer : c.onSurfaceVariant },
         ]}>
         {label}
       </Text>
@@ -143,7 +145,7 @@ export function ProfileSettingsScreen() {
               value={showTranslation}
               onValueChange={onTranslationChange}
               trackColor={{ false: c.outlineVariant, true: c.primaryContainer }}
-              thumbColor={showTranslation ? c.secondaryContainer : c.surfaceContainerHighest}
+              thumbColor={showTranslation ? c.onPrimaryContainer : c.surfaceContainerHighest}
             />
           </View>
         </View>

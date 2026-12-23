@@ -32,7 +32,7 @@ export async function loadSurahReaderDataOfflineFirst(surahNumber: number): Prom
     }
   }
 
-  const fresh = await fetchSurahReaderDataWithRetry(surahNumber);
+  const fresh = await fetchSurahReaderDataWithRetry(surahNumber, {maxAttempts: 1});
   setCachedSurahReader(surahNumber, fresh);
   void persistSurahOnDemandAfterFetch(surahNumber, fresh).catch(() => {});
   return fresh;

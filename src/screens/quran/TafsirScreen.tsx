@@ -74,7 +74,7 @@ export function TafsirScreen() {
         </Pressable>
         <View style={styles.headerMid}>
           <SazdaText variant="headlineMedium" color="primary" numberOfLines={1}>
-            Tafsir
+            Tafseer
           </SazdaText>
           <SazdaText variant="caption" color="onSurfaceVariant" numberOfLines={1}>
             {surahMeta?.englishName ?? `Surah ${surahNumber}`} · Ayah {ayahNumber}
@@ -94,7 +94,7 @@ export function TafsirScreen() {
       ) : isError ? (
         <Pressable onPress={() => refetch()} style={styles.error}>
           <SazdaText variant="bodyMedium" color="error" align="center">
-            Could not load tafsir. Tap to retry.
+            Could not load the Tafseer. Tap to try again.
           </SazdaText>
         </Pressable>
       ) : (
@@ -105,7 +105,7 @@ export function TafsirScreen() {
             {tafsir?.text}
           </SazdaText>
           <SazdaText variant="caption" color="onSurfaceVariant" style={styles.note}>
-            Classical Arabic tafsir from api.alquran.cloud. English summaries may be added later.
+            This Tafseer is in Arabic and comes from api.alquran.cloud.
           </SazdaText>
         </ScrollView>
       )}
@@ -122,7 +122,7 @@ export function TafsirScreen() {
         </Pressable>
         <Pressable onPress={() => navigation.navigate('SurahReader', { surahNumber, ayahNumber })} style={styles.readBtn}>
           <SazdaText variant="bodyMedium" color={readFg} style={styles.readBtnText}>
-            Open reader
+            Read ayah
           </SazdaText>
         </Pressable>
         <Pressable

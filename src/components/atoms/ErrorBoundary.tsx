@@ -1,4 +1,5 @@
 import React from 'react';
+import BootSplash from 'react-native-bootsplash';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 
 interface ErrorBoundaryProps {
@@ -21,6 +22,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    BootSplash.hide({ fade: false }).catch(() => {});
     // We would log to Crashlytics here if needed
     console.error('ErrorBoundary caught an error:', error, errorInfo);
   }

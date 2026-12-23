@@ -37,6 +37,13 @@ export type PrayerCalcMethod =
   | 'Kuwait'
   | 'MoonsightingCommittee'
   | 'Singapore'
+  | 'JAKIM'
+  | 'Kemenag'
+  | 'France'
+  | 'Russia'
+  | 'Algeria'
+  | 'Morocco'
+  | 'Tunisia'
   | 'Turkey'
   | 'Tehran';
 

@@ -37,7 +37,7 @@ export type DownloadRunnerPatch = {
 export type SingleSurahResult = 'ok' | 'paused' | 'cancelled' | 'error';
 
 /**
- * Download one surah: Arabic + translation + per-ayah audio **URLs** (JSON only).
+ * Download one surah: Arabic and translation.
  * Audio files are not stored; playback streams from URLs. Validates before marking complete.
  */
 export async function downloadSingleSurahFull(
@@ -56,7 +56,7 @@ export async function downloadSingleSurahFull(
   manifest.editionAudio = OFFLINE_EDITION_AUDIO;
 
   const prev = manifest.surahs[String(surahNumber)];
-  if (skipIfComplete && prev?.textComplete && prev?.audioComplete) {
+  if (skipIfComplete && prev?.textComplete) {
     return 'ok';
   }
 
@@ -96,9 +96,9 @@ export async function downloadSingleSurahFull(
   manifest = (await readManifest()) ?? manifest;
   manifest.surahs[String(surahNumber)] = {
     textComplete: true,
-    audioComplete: true,
+    audioComplete: false,
     expectedAyahs: surah.numberOfAyahs,
-    ayahsWithAudio: storedAyahs.filter(x => x.remoteAudioUrl).length,
+    ayahsWithAudio: 0,
   };
   await writeManifest(manifest);
 
@@ -144,7 +144,7 @@ export async function runOfflineDownloadQueue(opts: {
           progress01: full ? 1 : done / 114,
           lastError: null,
           statusLine: full
-            ? 'Full Quran is saved on this device.'
+            ? 'Quran text is saved on this device.'
             : 'Tap the cloud on any surah to add it to your queue.',
           storageBytes: bytes,
         });
@@ -283,7 +283,7 @@ export async function runFullOfflineDownload(opts: {
         currentSurah: 114,
         surahsCompleted: 114,
         lastError: null,
-        statusLine: 'Full Quran is saved on this device.',
+        statusLine: 'Quran text is saved on this device.',
         storageBytes: bytes,
       });
       return;
@@ -319,7 +319,7 @@ export async function runFullOfflineDownload(opts: {
 
       manifest = (await readManifest()) ?? manifest;
       const ent = manifest.surahs[String(s)];
-      if (ent?.textComplete && ent?.audioComplete) {
+      if (ent?.textComplete) {
         const done = countCompleteSurahs(manifest);
         apply({
           currentSurah: s,
@@ -381,7 +381,7 @@ export async function runFullOfflineDownload(opts: {
       currentSurah: 114,
       surahsCompleted: 114,
       lastError: null,
-      statusLine: 'Full Quran downloaded for offline use.',
+      statusLine: 'Quran text downloaded for offline reading.',
       storageBytes: await sumDirectoryBytes(getOfflineQuranRoot()),
     });
   } catch (e) {

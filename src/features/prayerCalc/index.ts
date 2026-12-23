@@ -10,6 +10,8 @@ import {
   MAKRUH_SUNRISE_MINUTES,
   MAKRUH_SUNSET_MINUTES,
 } from '../../utils/prayerSchedule';
+import { automatic, resolveCalculation } from './regional';
+import { validateDaySchedule } from '../prayerTimesCache/validate';
 import type {
   DaySchedule,
   PrayerCalcConfig,
@@ -17,8 +19,6 @@ import type {
 } from '../prayerTimesCache/types';
 
 type Coords = { latitude: number; longitude: number };
-
-const PRAYERS: PrayerName[] = ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -58,8 +58,26 @@ function pickMethod(method: PrayerCalcConfig['method']) {
       return CalculationMethod.Turkey();
     case 'Tehran':
       return CalculationMethod.Tehran();
-    default:
-      return CalculationMethod.NorthAmerica();
+    case 'Kemenag':
+    case 'JAKIM':
+    case 'France':
+    case 'Russia':
+    case 'Algeria':
+    case 'Morocco':
+    case 'Tunisia': {
+      const angles = {
+        Kemenag: [20, 18],
+        JAKIM: [20, 18],
+        France: [12, 12],
+        Russia: [16, 15],
+        Algeria: [18, 17],
+        Morocco: [19, 17],
+        Tunisia: [18, 18],
+      };
+      const custom = CalculationMethod.Other();
+      [custom.fajrAngle, custom.ishaAngle] = angles[method];
+      return custom;
+    }
   }
 }
 
@@ -92,16 +110,15 @@ function addLocalDays(d: Date, days: number): Date {
   return x;
 }
 
-export function defaultPrayerCalcConfig(): PrayerCalcConfig {
-  return {
-    method: 'ISNA',
-    asrMadhab: 'shafi',
-    highLatitudeRule: 'middleOfTheNight',
-    offsetsMin: {},
-  };
+export function defaultPrayerCalcConfig(zone?: string): PrayerCalcConfig {
+  return resolveCalculation(automatic, undefined, zone);
 }
 
-export function computeDaySchedule(date: Date, coords: Coords, config: PrayerCalcConfig): DaySchedule {
+export function computeDaySchedule(
+  date: Date,
+  coords: Coords,
+  config: PrayerCalcConfig,
+): DaySchedule {
   const day0 = startOfLocalDay(date);
   const c = new Coordinates(coords.latitude, coords.longitude);
   const params = pickMethod(config.method);
@@ -130,7 +147,8 @@ export function computeDaySchedule(date: Date, coords: Coords, config: PrayerCal
   };
 
   // Sanity clamp: sunrise should not be before fajr (can happen with odd offsets).
-  if (boundaryMs.Sunrise < boundaryMs.Fajr) boundaryMs.Sunrise = boundaryMs.Fajr;
+  if (boundaryMs.Sunrise < boundaryMs.Fajr)
+    boundaryMs.Sunrise = boundaryMs.Fajr;
 
   const wall: Record<PrayerName, string> = {
     Fajr: formatHHmm(new Date(boundaryMs.Fajr)),
@@ -153,7 +171,10 @@ export function computeDaySchedule(date: Date, coords: Coords, config: PrayerCal
       variant: 'ishraq' as const,
     },
     {
-      startMs: Math.max(boundaryMs.Sunrise, boundaryMs.Dhuhr - MAKRUH_BEFORE_DHUHR_MINUTES * 60 * 1000),
+      startMs: Math.max(
+        boundaryMs.Sunrise,
+        boundaryMs.Dhuhr - MAKRUH_BEFORE_DHUHR_MINUTES * 60 * 1000,
+      ),
       endMs: boundaryMs.Dhuhr,
       variant: 'zawal' as const,
     },
@@ -172,6 +193,22 @@ export function computeDaySchedule(date: Date, coords: Coords, config: PrayerCal
   };
 }
 
+/** Share the same validated offline calculation between Home and the editor. */
+export function localDayTimings(
+  date: Date,
+  coords: Coords,
+  config: PrayerCalcConfig,
+) {
+  try {
+    const schedule = computeDaySchedule(date, coords, config);
+    return validateDaySchedule(schedule)
+      ? { ...schedule.wall, Sunset: schedule.wall.Maghrib }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function computeRollingSchedules(
   startDate: Date,
   days: number,
@@ -185,4 +222,3 @@ export function computeRollingSchedules(
   }
   return out;
 }
-

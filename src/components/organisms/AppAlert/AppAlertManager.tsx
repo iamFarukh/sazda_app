@@ -1,11 +1,10 @@
-import { useEffect, useState, useMemo } from 'react';
-import { BackHandler, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   FadeIn,
   FadeOut,
   ZoomIn,
   ZoomOut,
-  SlideInDown,
 } from 'react-native-reanimated';
 import { AlertCircle, CheckCircle2, Info, LogOut } from 'lucide-react-native';
 import { AppAlert, AppAlertConfig } from './AppAlert';
@@ -21,23 +20,6 @@ export function AppAlertManager() {
   useEffect(() => {
     return AppAlert.subscribe(setConfig);
   }, []);
-
-  // Handle Android back button
-  useEffect(() => {
-    if (!config) return;
-    const isCancelable = config.options?.cancelable ?? true;
-    
-    const handler = () => {
-      if (isCancelable) {
-        handleDismiss();
-        return true;
-      }
-      return false; // Prevent back if not cancelable
-    };
-
-    const subscription = BackHandler.addEventListener('hardwareBackPress', handler);
-    return () => subscription.remove();
-  }, [config]);
 
   if (!config) return null;
 
@@ -96,7 +78,7 @@ export function AppAlertManager() {
   const cancelButton = buttons.find(b => b.style === 'cancel');
 
   return (
-    <Modal visible={!!config} transparent animationType="none" statusBarTranslucent>
+    <Modal onRequestClose={() => { if (config.options?.cancelable !== false) handleDismiss(); }} visible={!!config} transparent animationType="none" statusBarTranslucent>
       <Animated.View 
         style={styles.backdrop}
         entering={FadeIn.duration(200)}
@@ -176,7 +158,7 @@ export function AppAlertManager() {
 
 const styles = StyleSheet.create({
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0, 53, 39, 0.4)', // primary with 0.4 opacity
     justifyContent: 'center',
     alignItems: 'center',

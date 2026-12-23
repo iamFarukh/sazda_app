@@ -35,6 +35,8 @@ export function QuranAudioPlayerScreen() {
   const error = useQuranAudioStore(s => s.error);
   const toggle = useQuranAudioStore(s => s.togglePlayPause);
   const next = useQuranAudioStore(s => s.next);
+  const canPrev = useQuranAudioStore(s => s.queueIndex > 0);
+  const canNext = useQuranAudioStore(s => s.queueIndex >= 0 && s.queueIndex + 1 < s.queue.length);
   const prev = useQuranAudioStore(s => s.prev);
   const auto = useQuranAudioStore(s => s.autoPlayNext);
   const setAuto = useQuranAudioStore(s => s.setAutoPlayNext);
@@ -76,7 +78,7 @@ export function QuranAudioPlayerScreen() {
       </View>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.xl }]}>
-        <View style={[styles.progressTrack, { backgroundColor: c.surfaceContainerHigh }]}>
+        <View style={[styles.progressTrack, { backgroundColor: c.surfaceContainerHighest }]}>
           <View style={[styles.progressFill, { width: `${pct * 100}%`, backgroundColor: c.primaryContainer }]} />
         </View>
         <View style={styles.timeRow}>
@@ -93,11 +95,11 @@ export function QuranAudioPlayerScreen() {
             <Repeat size={20} color={auto ? c.primary : c.outline} strokeWidth={2.2} />
           </Pressable>
           <Pressable
-            onPress={() => void prev()}
+            disabled={!canPrev} onPress={() => void prev()}
             style={[styles.smallBtn, { backgroundColor: c.surfaceContainerLow }]}
             accessibilityLabel="Previous ayah"
           >
-            <SkipBack size={22} color={c.primary} strokeWidth={2.2} />
+            <SkipBack opacity={canPrev ? 1 : 0.35} size={22} color={c.primary} strokeWidth={2.2} />
           </Pressable>
           <Pressable
             onPress={() => toggle()}
@@ -115,11 +117,11 @@ export function QuranAudioPlayerScreen() {
             )}
           </Pressable>
           <Pressable
-            onPress={() => void next()}
+            disabled={!canNext} onPress={() => void next()}
             style={[styles.smallBtn, { backgroundColor: c.surfaceContainerLow }]}
             accessibilityLabel="Next ayah"
           >
-            <SkipForward size={22} color={c.primary} strokeWidth={2.2} />
+            <SkipForward opacity={canNext ? 1 : 0.35} size={22} color={c.primary} strokeWidth={2.2} />
           </Pressable>
           <View style={styles.smallBtn} />
         </View>

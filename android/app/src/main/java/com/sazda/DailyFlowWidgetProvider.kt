@@ -59,7 +59,7 @@ class DailyFlowWidgetProvider : AppWidgetProvider() {
 
             if (jsonString != null) {
                 try {
-                    val json = JSONObject(jsonString)
+                    val json = PrayerWidgetCountdown.resolve(jsonString)
                     val highlight = json.optString("highlight", "")
                     val dateKey = json.optString("dateKey", "")
                     val mode = json.optString("mode", "active")
@@ -170,7 +170,7 @@ class DailyFlowWidgetProvider : AppWidgetProvider() {
                         views.setChronometer(
                             R.id.flow_status,
                             0L,
-                            "$finalStatusText · $staleLabel".replace("%s", "--"),
+                            staleLabel,
                             false,
                         )
                     }

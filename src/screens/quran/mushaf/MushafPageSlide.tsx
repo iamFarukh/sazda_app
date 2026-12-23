@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { useQuery } from '@tanstack/react-query';
 import { loadMushafPagePayload } from '../../../services/mushaf/mushafPageContent';
 import type { MushafThemePalette } from '../../../services/mushaf/mushafTheme';
@@ -15,7 +15,7 @@ type Props = {
   paddingTop: number;
   paddingBottom: number;
   palette: MushafThemePalette;
-  liveScale: Animated.SharedValue<number>;
+  liveScale: SharedValue<number>;
   showTranslation: boolean;
 };
 
@@ -23,7 +23,7 @@ type LineProps = {
   line: { arabic: string; translation?: string | null; ref: { surah: number; ayah: number } };
   idx: number;
   palette: MushafThemePalette;
-  liveScale: Animated.SharedValue<number>;
+  liveScale: SharedValue<number>;
   showTranslation: boolean;
 };
 
@@ -32,13 +32,13 @@ const MushafLine = memo(function MushafLine({ line, idx, palette, liveScale, sho
     const s = liveScale.value;
     const fs = 22 * s;
     return { fontSize: fs, lineHeight: fs * 1.75 };
-  }, [liveScale]);
+  });
 
   const transStyle = useAnimatedStyle(() => {
     const s = liveScale.value;
     const fs = 14 * s;
     return { fontSize: fs, lineHeight: fs * 1.45 };
-  }, [liveScale]);
+  });
 
   return (
     <View key={`${line.ref.surah}-${line.ref.ayah}-${idx}`} style={styles.ayahBlock}>
@@ -74,6 +74,7 @@ export const MushafPageSlide = memo(function MushafPageSlide({
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ['mushaf', 'page', page],
     queryFn: () => loadMushafPagePayload(page),
+    retry: false,
     staleTime: 1000 * 60 * 60 * 24,
   });
 

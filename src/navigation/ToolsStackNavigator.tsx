@@ -14,9 +14,9 @@ import { ZakatCycleManageScreen } from '../screens/tools/zakat/ZakatCycleManageS
 import { DailyDuasScreen } from '../screens/tools/DailyDuasScreen';
 import { HijriCalendarScreen } from '../screens/tools/HijriCalendarScreen';
 import { useAuthStore } from '../store/authStore';
-import { setZakatSyncUser } from '../services/zakatCloudSync';
-import { setPrayerSyncUser } from '../services/prayerTrackerCloudSync';
-import { setTasbeehSyncUser } from '../services/tasbeehCloudSync';
+import { setZakatSyncUser } from '../services/firebase/zakatCloudSync';
+import { setPrayerSyncUser } from '../services/firebase/prayerTrackerCloudSync';
+import { setTasbeehSyncUser } from '../services/firebase/tasbeehCloudSync';
 import { getToolsSubScreenHeaderOptions } from './stackScreenOptions';
 import { useThemedStackScreenOptions } from './useThemedStackScreenOptions';
 import { useThemePalette } from '../theme/useThemePalette';

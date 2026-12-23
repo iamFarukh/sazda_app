@@ -4,17 +4,36 @@ import { zustandStorage } from '../services/storage';
 
 type AppState = {
   hasSeenOnboarding: boolean;
+  replayingOnboarding: boolean;
+  onboardingExit: 'finish' | 'skip' | null;
+  beginOnboardingExit: (kind: 'finish' | 'skip') => void;
+  showSplash: boolean;
+  hideSplash: () => void;
   completeOnboarding: () => void;
-  resetOnboarding: () => void;
+  replayOnboarding: () => void;
 };
 
+export const selectShowOnboarding = (s: AppState) =>
+  !s.hasSeenOnboarding || s.replayingOnboarding;
 
 export const useAppStore = create<AppState>()(
   persist(
     set => ({
       hasSeenOnboarding: false,
-      completeOnboarding: () => set({ hasSeenOnboarding: true }),
-      resetOnboarding: () => set({ hasSeenOnboarding: false }),
+      // Replay is transient. Closing the app mid-tour preserves the original launch state.
+      replayingOnboarding: false,
+      onboardingExit: null,
+      beginOnboardingExit: kind => set({ onboardingExit: kind }),
+      showSplash: true,
+      hideSplash: () => set({ showSplash: false }),
+      completeOnboarding: () =>
+        set({
+          hasSeenOnboarding: true,
+          replayingOnboarding: false,
+          onboardingExit: null,
+        }),
+      replayOnboarding: () =>
+        set({ replayingOnboarding: true, showSplash: true }),
     }),
     {
       name: 'sazda-app',
@@ -23,4 +42,3 @@ export const useAppStore = create<AppState>()(
     },
   ),
 );
-

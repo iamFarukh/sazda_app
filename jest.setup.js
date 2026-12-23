@@ -1,3 +1,4 @@
+/* eslint-env jest */
 import 'react-native-gesture-handler/jestSetup';
 
 jest.mock(
@@ -75,9 +76,13 @@ jest.mock('@notifee/react-native', () => ({
     deleteChannel: jest.fn(async () => {}),
     displayNotification: jest.fn(async () => {}),
     createTriggerNotification: jest.fn(async () => {}),
+    getTriggerNotifications: jest.fn(async () => []),
+    getTriggerNotificationIds: jest.fn(async () => []),
+    cancelTriggerNotifications: jest.fn(async () => {}),
+    getNotificationSettings: jest.fn(async () => ({ authorizationStatus: 1 })),
     cancelTriggerNotification: jest.fn(async () => {}),
   },
-  AndroidImportance: { DEFAULT: 3, HIGH: 4 },
+  AndroidImportance: { LOW: 2, DEFAULT: 3, HIGH: 4 },
   AuthorizationStatus: { AUTHORIZED: 1, PROVISIONAL: 2 },
   RepeatFrequency: { DAILY: 'DAILY' },
   TriggerType: { TIMESTAMP: 'TIMESTAMP' },

@@ -1,66 +1,48 @@
-import { collection, doc, getDocs, setDoc, deleteDoc } from 'firebase/firestore';
-import type { DayPrayerLog } from '../../store/prayerTrackerStore';
-import { getFirebaseApp, getFirebaseDb } from './client';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDocsFromServer,
+  setDoc,
+} from 'firebase/firestore';
+import type { DayPrayerLog, PrayerEdit } from '../../store/prayerTrackerStore';
+import { getFirebaseDb } from './client';
 
-let loggedPrayerPermissionHint = false;
+/** Only a complete server snapshot can tell us a previously synced date was deleted. */
+export async function pullPrayerLogs(
+  uid: string,
+): Promise<Record<string, DayPrayerLog>> {
+  const snapshot = await getDocsFromServer(
+    collection(getFirebaseDb(), 'users', uid, 'prayerTracker'),
+  );
+  const days: Record<string, DayPrayerLog> = {};
+  for (const row of snapshot.docs) {
+    const day = row.data() as DayPrayerLog;
+    if (Object.keys(day).length) days[row.id] = day;
+  }
+  return days;
+}
 
-function logPrayerFirestoreError(context: string, e: unknown) {
-  if (!__DEV__) return;
-  const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code?: string }).code) : '';
-  if (code === 'permission-denied') {
-    if (!loggedPrayerPermissionHint) {
-      loggedPrayerPermissionHint = true;
-      console.warn(
-        '[prayerTrackerFirestore] Firestore permission-denied. Deploy rules from firebase/firestore.rules.',
-      );
-    }
+export async function pushPrayerEdit(
+  uid: string,
+  dateKey: string,
+  edit: PrayerEdit,
+): Promise<void> {
+  const ref = doc(getFirebaseDb(), 'users', uid, 'prayerTracker', dateKey);
+  if (edit.reset) {
+    // A new mark made immediately after a reset must replace the entire old day.
+    const entries = Object.entries(edit.marks).filter(
+      ([, mark]) => mark !== 'clear',
+    );
+    if (entries.length) await setDoc(ref, Object.fromEntries(entries));
+    else await deleteDoc(ref);
     return;
   }
-  console.warn(`[prayerTrackerFirestore] ${context}`, e);
-}
-
-function logsCol(uid: string) {
-  return collection(getFirebaseDb(), 'users', uid, 'prayerTracker');
-}
-
-export async function pullPrayerLogs(uid: string): Promise<Record<string, DayPrayerLog>> {
-  if (!getFirebaseApp()) return {};
-  try {
-    const snap = await getDocs(logsCol(uid));
-    const result: Record<string, DayPrayerLog> = {};
-    snap.docs.forEach(d => {
-      result[d.id] = d.data() as DayPrayerLog;
-    });
-    return result;
-  } catch (e) {
-    logPrayerFirestoreError('pullPrayerLogs', e);
-    return {};
-  }
-}
-
-export async function pushPrayerLog(uid: string, dateKey: string, log: DayPrayerLog): Promise<void> {
-  if (!getFirebaseApp()) return;
-  try {
-    await setDoc(doc(getFirebaseDb(), 'users', uid, 'prayerTracker', dateKey), log, { merge: true });
-  } catch (e) {
-    logPrayerFirestoreError(`pushPrayerLog ${dateKey}`, e);
-  }
-}
-
-export async function deletePrayerLogRemote(uid: string, dateKey: string): Promise<void> {
-  if (!getFirebaseApp()) return;
-  try {
-    await deleteDoc(doc(getFirebaseDb(), 'users', uid, 'prayerTracker', dateKey));
-  } catch (e) {
-    logPrayerFirestoreError(`deletePrayerLogRemote ${dateKey}`, e);
-  }
-}
-
-export async function pushAllPrayerLogsForUser(
-  uid: string,
-  byDay: Record<string, DayPrayerLog>
-): Promise<void> {
-  if (!getFirebaseApp()) return;
-  const jobs = Object.entries(byDay).map(([dateKey, log]) => pushPrayerLog(uid, dateKey, log));
-  await Promise.allSettled(jobs);
+  // Leave unrelated prayers edited on other devices alone.
+  const fields = Object.entries(edit.marks).map(([key, mark]) => [
+    key,
+    mark === 'clear' ? deleteField() : mark,
+  ]);
+  await setDoc(ref, Object.fromEntries(fields), { merge: true });
 }

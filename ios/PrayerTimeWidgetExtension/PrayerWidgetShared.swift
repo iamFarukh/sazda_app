@@ -51,6 +51,9 @@ struct PrayerScheduleItem: Equatable {
 }
 
 struct PrayerTimelineItem: Equatable {
+  let dateKey: String?
+  let schedule: [PrayerScheduleItem]?
+  let expired: Bool
   let atMs: Double
   let mode: String
   let makruhVariant: String?
@@ -137,6 +140,12 @@ func loadPrayerPayload() -> PrayerWidgetPayload {
       let mk = o["makruhVariant"] as? String
       let pn = o["periodNote"] as? String
       timeline.append(PrayerTimelineItem(
+        dateKey: o["dateKey"] as? String,
+        schedule: (o["schedule"] as? [[String: Any]])?.compactMap { row -> PrayerScheduleItem? in
+          guard let name = row["name"] as? String, let time = row["time12"] as? String else { return nil }
+          return PrayerScheduleItem(name: name, time12: time)
+        },
+        expired: o["isStale"] as? Bool ?? false,
         atMs: atMs,
         mode: mode,
         makruhVariant: mk,
@@ -220,14 +229,14 @@ struct PrayerPayloadTimelineProvider: TimelineProvider {
           countdownLabelMin: t.countdownLabelMin,
           nextName: t.nextName,
           city: base.city,
-          isStale: base.isStale,
-          staleLabel: base.staleLabel,
+          isStale: t.expired || base.isStale,
+          staleLabel: t.expired ? "Open Sazda to refresh prayer times" : base.staleLabel,
           mode: t.mode,
           makruhVariant: t.makruhVariant,
-          periodNote: t.periodNote ?? base.periodNote,
+          periodNote: t.periodNote,
           highlight: t.highlight,
-          dateKey: base.dateKey,
-          schedule: base.schedule,
+          dateKey: t.dateKey ?? base.dateKey,
+          schedule: t.schedule ?? base.schedule,
           timeline: base.timeline
         )
         entries.append(PrayerPayloadEntry(date: when, payload: p))

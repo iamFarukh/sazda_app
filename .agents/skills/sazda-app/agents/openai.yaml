@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sazda App"
+  short_description: "Build and profile Sazda screens on real devices"
+  default_prompt: "Use $sazda-app to continue the requested Sazda screen and verify it."

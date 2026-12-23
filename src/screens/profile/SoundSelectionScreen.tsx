@@ -139,17 +139,17 @@ export function SoundSelectionScreen() {
         
         <Animated.View entering={FadeInDown.duration(400).delay(100)} style={[styles.heroBox, { backgroundColor: c.primaryContainer }]}>
           <View style={{ zIndex: 10, maxWidth: '60%' }}>
-            <Text style={[styles.heroTitle, { color: c.secondaryContainer }]}>
+            <Text style={[styles.heroTitle, { color: c.onPrimaryContainer }]}>
               {renderActiveName()}
             </Text>
-            <Text style={[styles.heroSub, { color: c.onPrimary }]}>
+            <Text style={[styles.heroSub, { color: c.onPrimaryContainer }]}>
               Currently active for {prayerDisplayLabel(prayer)}
             </Text>
           </View>
         </Animated.View>
 
         <Animated.View entering={FadeInDown.duration(400).delay(150)} style={styles.list}>
-          {STANDARD_SOUNDS.map((sound, index) => {
+          {STANDARD_SOUNDS.map((sound) => {
             const isActive = activeSoundId === sound.id;
             const isPlaying = playingId === sound.id;
 

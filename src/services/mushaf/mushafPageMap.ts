@@ -41,11 +41,7 @@ export function getPageEndExclusive(page: number): AyahRef {
 }
 
 export function countAyahsOnPage(page: number): number {
-  let n = 0;
-  for (const _ of iterateAyahsOnPage(page)) {
-    n += 1;
-  }
-  return n;
+  return Array.from(iterateAyahsOnPage(page)).length;
 }
 
 /** Inclusive start, exclusive end — same convention as Madinah page boundaries. */

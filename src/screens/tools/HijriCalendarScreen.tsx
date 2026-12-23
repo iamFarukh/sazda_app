@@ -39,11 +39,10 @@ export function HijriCalendarScreen() {
   const { colors: c, scheme } = useThemePalette();
   const styles = useMemo(() => createStyles(c, scheme), [c, scheme]);
 
-  const [tick, setTick] = useState(0);
-  const todayDdMmYyyy = useMemo(() => dayjs().format('DD-MM-YYYY'), [tick]);
+  const [todayDdMmYyyy, setToday] = useState(() => dayjs().format('DD-MM-YYYY'));
 
   useEffect(() => {
-    const id = setInterval(() => setTick(t => t + 1), 60_000);
+    const id = setInterval(() => setToday(dayjs().format('DD-MM-YYYY')), 60_000);
     return () => clearInterval(id);
   }, []);
 

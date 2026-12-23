@@ -15,13 +15,14 @@ export type MushafBookmark = {
 
 type State = {
   lastReadPage: number;
+  lastPageAt: number;
   fontScale: number;
-  theme: MushafTheme;
+  theme: MushafTheme | null;
   showTranslation: boolean;
   bookmarks: MushafBookmark[];
   setLastReadPage: (p: number) => void;
   setFontScale: (n: number) => void;
-  setTheme: (t: MushafTheme) => void;
+  setTheme: (t: MushafTheme | null) => void;
   setShowTranslation: (v: boolean) => void;
   addBookmark: (b: Omit<MushafBookmark, 'createdAt'>) => void;
   removeBookmark: (page: number, surah: number, ayah: number) => void;
@@ -32,13 +33,17 @@ export const useMushafReaderStore = create<State>()(
   persist(
     set => ({
       lastReadPage: 1,
+      lastPageAt: 0,
       fontScale: 1,
-      theme: 'light',
+      theme: null,
       showTranslation: false,
       bookmarks: [],
 
       setLastReadPage: p =>
-        set({ lastReadPage: Math.max(1, Math.min(604, Math.round(p))) }),
+        set({
+          lastReadPage: Math.max(1, Math.min(604, Math.round(p))),
+          lastPageAt: Date.now(),
+        }),
 
       setFontScale: n => set({ fontScale: Math.min(1.6, Math.max(0.85, n)) }),
 

@@ -5,8 +5,8 @@
  * (created dynamically in `prayerReminders.ts`). General & seasonal use default system sound.
  */
 
-/** Prefix for dynamic per-sound adhan channels (`sazda2-adhan-…`). */
-export const ANDROID_CHANNEL_ADHAN_PREFIX = 'sazda2-adhan' as const;
+/** Prefix for dynamic per-sound adhan channels (`sazda3-adhan-…`). */
+export const ANDROID_CHANNEL_ADHAN_PREFIX = 'sazda3-adhan' as const;
 
 /** System default sound, normal importance — streak, Quran, welcome context, etc. */
 export const ANDROID_CHANNEL_GENERAL_ID = 'sazda-default-general-v1';

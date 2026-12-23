@@ -1,897 +1,540 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
-import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
-import Animated, {
-  Easing,
-  interpolateColor,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
-import Svg, { Defs, Path, Pattern, Rect } from 'react-native-svg';
-import { AlertTriangle, Award, Clock3 } from 'lucide-react-native';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
-import { radius } from '../../theme/radius';
-import { spacing } from '../../theme/spacing';
-import { fontFamilies, getFontConfig } from '../../theme/typography';
-import type { AppPalette } from '../../theme/useThemePalette';
-import type { ResolvedScheme } from '../../theme/useThemePalette';
-import { motionDurations, motionEasing } from '../../theme/motion';
-import type { PrayerHeroState } from '../../utils/prayerSchedule';
-import { formatCountdown, formatTime12h } from '../../utils/prayerSchedule';
+import type { ReactNode } from 'react';
+import { useCountdownClock } from '../../hooks/useCountdownClock';
 import {
-  resolvePrayerHeroCardAmbient,
-  resolvePrayerHeroGlowAmbient,
-} from '../../utils/prayerHeroAmbient';
-
-type HomeHeroStyles = ReturnType<typeof createDualHeroStyles>;
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeInUp,
+  FadeOutDown,
+  FadeOut,
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  useDerivedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
+import {
+  Navigation,
+  RefreshCw,
+  Sunrise,
+  Sun,
+  Sunset,
+} from 'lucide-react-native';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
+import { useHomeArrival } from '../../navigation/HomeArrival';
+import { phase } from '../onboarding/journeyMotion';
+import { motion } from '../../theme/motion';
+import type { PrayerMark } from '../../store/prayerTrackerStore';
+import { clockMotion } from './homeHeaderMotion';
+import { homePrayerFocus, type PrayerPreview } from './homePrayerFocus';
+import type { Daylight } from '../../utils/prayerHeroAmbient';
+import { prayerDisplayLabel } from '../../utils/prayerDisplayLabel';
+import { formatTime12h, formatCountdown } from '../../utils/prayerSchedule';
+import type { UsePrayerTimesHomeResult } from '../../hooks/usePrayerTimesHome';
+import { PrayerLandscape } from './PrayerLandscape';
 
 type Props = {
-  hero: PrayerHeroState;
-  prayerKicker: string;
-  currentPrayerLabel: string;
-  currentPrayerTimeLabel: string;
-  nextPrayerLabel: string;
-  countdownLabel: string;
-  prayerPeriodNote: string | null;
-  methodNote: string;
-  locationLine: string;
-  /** Consecutive full days with all five fard marked prayed (see `usePrayerStreak`). */
-  streakCount: number;
-  palette: AppPalette;
-  scheme: ResolvedScheme;
-  styles: HomeHeroStyles;
+  children?: ReactNode;
+  light?: Daylight | null;
+  live?: Daylight | null;
+  quiet?: boolean;
+  silence: SharedValue<number>;
+  onQuiet?: () => void;
+  preview?: PrayerPreview;
+  mark?: PrayerMark;
+  times: UsePrayerTimesHomeResult;
+  scroll: SharedValue<number>;
+  compactLayout?: boolean;
+  topInset?: number;
+  clearance?: SharedValue<number>;
+  onExpand?: () => void;
 };
 
-const TRANSITION_MS = 520;
-
-function useHeroAmbientColors(
-  c: AppPalette,
-  scheme: ResolvedScheme,
-  hero: PrayerHeroState,
-  isBetweenPrayers: boolean,
-) {
-  const periodKey = `${hero.currentPeriod}:${isBetweenPrayers ? 1 : 0}`;
-  const prevCard = useSharedValue(
-    resolvePrayerHeroCardAmbient(c, scheme, hero.currentPeriod, isBetweenPrayers),
-  );
-  const nextCard = useSharedValue(
-    resolvePrayerHeroCardAmbient(c, scheme, hero.currentPeriod, isBetweenPrayers),
-  );
-  const prevGlow = useSharedValue(
-    resolvePrayerHeroGlowAmbient(c, scheme, hero.currentPeriod, isBetweenPrayers),
-  );
-  const nextGlow = useSharedValue(
-    resolvePrayerHeroGlowAmbient(c, scheme, hero.currentPeriod, isBetweenPrayers),
-  );
-  const blend = useSharedValue(1);
-  const reduceMotionRef = useRef(false);
-  const isFirstAmbient = useRef(true);
-
-  useEffect(() => {
-    let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled?.().then(v => {
-      if (alive) reduceMotionRef.current = v;
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const card = resolvePrayerHeroCardAmbient(
-      c,
-      scheme,
-      hero.currentPeriod,
-      isBetweenPrayers,
-    );
-    const glow = resolvePrayerHeroGlowAmbient(
-      c,
-      scheme,
-      hero.currentPeriod,
-      isBetweenPrayers,
-    );
-    if (isFirstAmbient.current) {
-      isFirstAmbient.current = false;
-      prevCard.value = card;
-      nextCard.value = card;
-      prevGlow.value = glow;
-      nextGlow.value = glow;
-      blend.value = 1;
-      return;
-    }
-    prevCard.value = nextCard.value;
-    nextCard.value = card;
-    prevGlow.value = nextGlow.value;
-    nextGlow.value = glow;
-    blend.value = 0;
-    const ms = reduceMotionRef.current ? 0 : motionDurations.heroAmbientMs;
-    blend.value = withTiming(1, { duration: ms, easing: motionEasing.standardOut });
-  }, [periodKey, c, scheme, hero.currentPeriod, isBetweenPrayers]);
-
-  const cardBgStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(blend.value, [0, 1], [prevCard.value, nextCard.value]),
-  }));
-
-  const glowBgStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(blend.value, [0, 1], [prevGlow.value, nextGlow.value]),
-  }));
-
-  return { cardBgStyle, glowBgStyle };
+export function countdownText(seconds: number) {
+  if (seconds <= 0) return 'Now';
+  if (seconds >= 3600)
+    return 'In ' + formatCountdown(Math.ceil(seconds / 60) * 60000);
+  if (seconds > 300) return 'In ' + Math.ceil(seconds / 60) + ' minutes';
+  return 'In ' + formatCountdown(seconds * 1000).replace(/m (\d)s$/, 'm 0$1s');
 }
 
-/** Diamond tile like Stitch `makruh.html` `.bg-pattern` */
-function MakruhCardPattern({ color }: { color: string }) {
-  const uid = useId().replace(/:/g, '');
-  const pid = `mkpat-${uid}`;
-  const d = 'M30 0l15 30-15 30-15-30z';
+function Countdown({
+  color,
+  secondary,
+  target,
+  name,
+  upcoming,
+}: {
+  color: string;
+  secondary: string;
+  target: number;
+  name: string;
+  upcoming?: string;
+}) {
+  const reduced = useReducedMotion();
+  const now = useCountdownClock(target, 300_000);
+  const seconds = Math.ceil((target - now) / 1000);
+  const label = countdownText(seconds);
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Svg width="100%" height="100%">
-        <Defs>
-          <Pattern
-            id={pid}
-            patternUnits="userSpaceOnUse"
-            width={60}
-            height={60}
-          >
-            <Path d={d} fill={color} fillOpacity={0.04} fillRule="evenodd" />
-          </Pattern>
-        </Defs>
-        <Rect width="100%" height="100%" fill={`url(#${pid})`} />
-      </Svg>
+    <View
+      style={s.countdown}
+      accessible
+      accessibilityLabel={`${upcoming ?? name}, ${label}`}
+    >
+      {upcoming && (
+        <Text maxFontSizeMultiplier={1.35} style={[s.upcoming, { color }]}>
+          {upcoming}
+        </Text>
+      )}
+      {reduced ? (
+        <Text
+          style={[s.remaining, { color: secondary }]}
+          maxFontSizeMultiplier={1.35}
+        >
+          {label}
+        </Text>
+      ) : (
+        <View style={s.roll}>
+          {label.split('').map((char, i) => (
+            <View key={i} style={s.slot}>
+              <Animated.Text
+                key={char}
+                maxFontSizeMultiplier={1.35}
+                entering={FadeInUp.duration(300)
+                  .withInitialValues({ transform: [{ translateY: -9 }] })
+                  .easing(Easing.bezier(...motion.soft))}
+                exiting={FadeOutDown.duration(155).withTargetValues({
+                  transform: [{ translateY: 8 }],
+                })}
+                style={[s.remaining, { color: secondary }]}
+              >
+                {char}
+              </Animated.Text>
+            </View>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
 
 export function HomePrayerHeroAnimated({
-  hero,
-  prayerKicker,
-  currentPrayerLabel,
-  currentPrayerTimeLabel,
-  nextPrayerLabel,
-  countdownLabel,
-  prayerPeriodNote,
-  methodNote,
-  locationLine,
-  streakCount,
-  palette: c,
-  scheme,
-  styles: s,
+  times,
+  scroll,
+  compactLayout = false,
+  topInset = 0,
+  clearance,
+  onExpand,
+  preview,
+  mark,
+  children,
+  light = null,
+  live = light,
+  quiet = false,
+  silence,
+  onQuiet,
 }: Props) {
-  const isMakruh = hero.currentPeriod.startsWith('Makruh');
-  const isBetweenPrayers = hero.currentPeriod === 'BetweenFajrDhuhr';
-  const p = useSharedValue(isMakruh ? 1 : 0);
-  const { cardBgStyle, glowBgStyle } = useHeroAmbientColors(
-    c,
-    scheme,
+  const {
     hero,
-    isBetweenPrayers,
+    coords,
+    locating,
+    locationError,
+    locationAction,
+    requestLocation,
+    prayerLoading,
+    waitingNightData,
+    refetchPrayers,
+  } = times;
+  const reduced = useReducedMotion();
+  const { width, height, fontScale } = useWindowDimensions();
+  const short = (compactLayout || height < 720) && fontScale <= 1.16;
+  const compact = short || width < 380 || fontScale > 1.12;
+  const artworkHeight = Math.min(width * 0.545, short ? 182 : 282);
+  const skyline = artworkHeight * 0.84;
+  const ink = light?.ink ?? '#FFF9EA';
+  const secondary = light?.secondary ?? '#FFE4B1';
+  const controls = useAnimatedStyle(() => ({
+    opacity: 1 - phase(silence.value, 0, 0.42),
+  }));
+  const heading = useHomeArrival(0.26, 0.76, -7);
+  const focus = useHomeArrival(0.32, 0.85, 10);
+  const header = useSharedValue(56);
+  const labelHeight = useSharedValue(17);
+  const timeHeight = useSharedValue(0);
+  const clock = useDerivedValue(() =>
+    clockMotion(scroll.value, header.value, compact, reduced),
   );
-
-  const makruhDetails = useMemo(() => {
-    switch (hero.currentPeriod) {
-      case 'MakruhSunrise':
-        return {
-          title: 'Sunrise (Ishraq)',
-          body: 'Prohibited from the start of the sun rising until it reaches the height of a spear.',
-        };
-      case 'MakruhSunset':
-        return {
-          title: 'Sunset (Ghurub)',
-          body: 'Starts when the sun turns yellow/pale until it disappears.',
-        };
-      case 'MakruhBeforeDhuhr':
-      default:
-        return {
-          title: 'Midday (zawāl)',
-          body: 'The sun is at its highest point in the sky.',
-        };
-    }
-  }, [hero.currentPeriod]);
-
-  useEffect(() => {
-    p.value = withTiming(isMakruh ? 1 : 0, {
-      duration: TRANSITION_MS,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [isMakruh, p]);
-
-  const glowStyle = useAnimatedStyle(() => ({
-    opacity: isBetweenPrayers ? 0 : 0.12 * (1 - p.value),
+  const clockBottom = useDerivedValue(
+    () =>
+      topInset +
+      clock.value.top +
+      labelHeight.value +
+      timeHeight.value * clock.value.scale,
+  );
+  const position = useAnimatedStyle(() => ({
+    opacity: clearance?.value ?? 1,
+    transform: [{ translateY: clock.value.translateY }],
   }));
-
-  const standardStyle = useAnimatedStyle(() => ({
-    opacity: 1 - p.value,
-    transform: [{ scale: 1 - p.value * 0.02 }],
+  const size = useAnimatedStyle(() => ({
+    transform: [{ scale: clock.value.scale }],
   }));
-
-  const makruhStyle = useAnimatedStyle(() => ({
-    opacity: p.value,
+  const remainingMotion = useAnimatedStyle(() => ({
+    opacity: clock.value.countdown,
   }));
-
-  const standardOn = scheme === 'dark' ? 'onPrimaryContainer' : 'onPrimary';
-
-  const standardAccent = scheme === 'dark' ? 'secondary' : 'secondaryContainer';
-
-  const standardAccentHex =
-    scheme === 'dark' ? c.secondary : c.secondaryContainer;
-
-  const countdownBaseHex =
-    scheme === 'dark' ? c.onPrimaryContainer : c.onPrimary;
-
-  const waitRemaining =
-    countdownLabel === 'Now'
-      ? 'Now'
-      : `${formatCountdown(hero.countdownMs)} remaining`;
-  const nextAtLine = `${nextPrayerLabel} at ${formatTime12h(
-    hero.nextPrayerAt,
-  )}`;
-
-  const makruhInk = c.onSecondaryContainer;
-  const patternInk = c.primaryContainer;
-
+  const busy = coords ? prayerLoading || waitingNightData : locating;
+  const display = hero && homePrayerFocus(hero, mark, preview);
+  const time = display?.time;
+  const ActionIcon = coords || locationError ? RefreshCw : Navigation;
+  const title = busy
+    ? coords
+      ? 'Loading times…'
+      : 'Locating…'
+    : coords
+    ? 'Times unavailable'
+    : 'Local prayer times';
+  const action = coords ? 'Try again' : locationAction;
+  const status = coords
+    ? 'Check your connection and try again.'
+    : locationError || 'Use your location to see today’s schedule.';
   return (
-    <View style={s.dualWrap}>
-      {/* Standard hero — in document flow so the section reserves full height (fixes quick-action overlap). */}
+    <Animated.View style={[s.hero, { paddingBottom: skyline }]}>
+      <PrayerLandscape
+        artworkHeight={artworkHeight}
+        clockBottom={hero ? clockBottom : undefined}
+        silence={silence}
+        light={light}
+        live={live}
+        preview={preview?.name}
+        scroll={scroll}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="View peaceful landscape"
+        onPress={onQuiet}
+        style={[s.garden, { height: skyline - 22 }]}
+      />
       <Animated.View
-        style={[s.standardColumn, standardStyle]}
-        pointerEvents={isMakruh ? 'none' : 'auto'}
+        pointerEvents={quiet ? 'none' : 'box-none'}
+        style={controls}
+        accessibilityElementsHidden={quiet}
+        importantForAccessibility={quiet ? 'no-hide-descendants' : 'auto'}
       >
-        <View style={s.standardInner}>
-          <Animated.View
-            style={[s.prayerGlow, glowBgStyle, glowStyle]}
-            pointerEvents="none"
-          />
-          <Animated.View
-            style={[
-              s.prayerCard,
-              isBetweenPrayers && s.betweenStitchCard,
-              cardBgStyle,
-            ]}>
-            {isBetweenPrayers ? (
-              <>
-                <MakruhCardPattern color={c.primary} />
-                <View style={s.betweenWatermark} pointerEvents="none">
-                  <AlertTriangle
-                    size={88}
-                    color={c.secondary}
-                    fill={c.secondary}
-                    strokeWidth={1.2}
-                  />
-                </View>
-                <View style={s.betweenStitchInner}>
-                  <View style={s.makruhBadgeRow}>
-                    <View
-                      style={[
-                        s.makruhBadge,
-                        s.betweenBadgeCompact,
-                        { backgroundColor: c.secondary },
-                      ]}
-                    >
-                      <Text style={s.betweenBadgeText}>
-                        {prayerKicker.toUpperCase()}
-                      </Text>
-                    </View>
-                    <Clock3 size={18} color={c.secondary} strokeWidth={2.25} />
-                  </View>
+        <Animated.View
+          style={heading}
+          onLayout={event => {
+            header.value =
+              event.nativeEvent.layout.height - topInset + (short ? 4 : 11);
+          }}
+        >
+          {children}
+        </Animated.View>
+        <Animated.View
+          style={hero ? position : undefined}
+          pointerEvents="box-none"
+        >
+          <Animated.View style={focus} pointerEvents="box-none">
+            {hero && display && time ? (
+              <Animated.View
+                key={`${display.name}-${display.label}-${time}`}
+                entering={
+                  reduced
+                    ? undefined
+                    : FadeInDown.delay(preview ? 115 : 90)
+                        .duration(preview ? 260 : 440)
+                        .withInitialValues({ transform: [{ translateY: 7 }] })
+                        .easing(Easing.bezier(...motion.soft))
+                }
+                exiting={reduced ? undefined : FadeOut.duration(120)}
+                style={[s.content, short && s.short, s.readout]}
+                pointerEvents="box-none"
+              >
+                <View
+                  pointerEvents="none"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  onLayout={event => {
+                    labelHeight.value = event.nativeEvent.layout.height;
+                  }}
+                >
                   <Text
-                    style={[s.betweenTitle, { color: c.onSecondaryContainer }]}
+                    style={[s.kicker, { color: secondary }]}
+                    maxFontSizeMultiplier={1.25}
                   >
-                    {currentPrayerLabel}
+                    {display.label}
                   </Text>
-                  {currentPrayerTimeLabel ? (
-                    <Text style={[s.betweenTimeLine, { color: c.primary }]}>
-                      {currentPrayerTimeLabel}
-                    </Text>
-                  ) : null}
-                  {prayerPeriodNote ? (
-                    <Text
-                      style={[s.betweenBody, { color: c.onSecondaryContainer }]}
-                    >
-                      {prayerPeriodNote}
-                    </Text>
-                  ) : null}
-                  <View
-                    style={[
-                      s.betweenPrayersDivider,
-                      {
-                        borderTopColor:
-                          scheme === 'dark'
-                            ? 'rgba(255,255,255,0.1)'
-                            : 'rgba(115, 92, 0, 0.1)',
-                      },
-                    ]}
-                  >
-                    <View style={s.makruhStatCol}>
-                      <Text
-                        style={[
-                          s.betweenStatLabel,
-                          { color: c.onSecondaryContainer },
-                        ]}
-                      >
-                        Wait time
-                      </Text>
-                      <Text style={[s.betweenStatValue, { color: c.primary }]}>
-                        {waitRemaining}
-                      </Text>
-                    </View>
-                    <View style={[s.makruhStatCol, s.makruhStatColRight]}>
-                      <Text
-                        style={[
-                          s.betweenStatLabel,
-                          { color: c.onSecondaryContainer },
-                        ]}
-                      >
-                        Next prayer
-                      </Text>
-                      <Text style={[s.betweenNextValue, { color: c.primary }]}>
-                        {nextAtLine}
-                      </Text>
-                    </View>
-                  </View>
-                  <SazdaText
-                    variant="caption"
-                    style={[s.betweenFoot, { color: c.onSecondaryContainer }]}
-                  >
-                    {methodNote}
-                  </SazdaText>
-                  <SazdaText
-                    variant="caption"
-                    style={[
-                      s.betweenFootMuted,
-                      { color: c.onSecondaryContainer },
-                    ]}
-                  >
-                    {locationLine}
-                  </SazdaText>
                 </View>
-              </>
-            ) : (
-              <>
-                <SazdaText
-                  variant="label"
-                  color={standardOn}
-                  style={s.prayerKicker}
+                <Animated.View
+                  style={[s.timeGroup, size]}
+                  pointerEvents="box-none"
                 >
-                  {prayerKicker}
-                </SazdaText>
-                <View style={s.prayerTitleRow}>
-                  <SazdaText
-                    variant="displayLg"
-                    color={standardOn}
-                    style={s.prayerName}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${display.label}, ${display.name}, ${time}`}
+                    accessibilityHint="Return to the top of Home"
+                    onLayout={event => {
+                      timeHeight.value = event.nativeEvent.layout.height;
+                    }}
+                    onPress={onExpand}
+                    style={s.timeButton}
                   >
-                    {currentPrayerLabel}
-                  </SazdaText>
-                  <SazdaText
-                    variant="headlineLarge"
-                    color={standardAccent}
-                    style={s.prayerTime}
-                  >
-                    {currentPrayerTimeLabel}
-                  </SazdaText>
-                </View>
-                <View style={s.countdownPill}>
-                  <Clock3 size={18} color={standardAccentHex} strokeWidth={2} />
-                  <Text style={[s.countdownText, { color: countdownBaseHex }]}>
-                    Time to {nextPrayerLabel}:{' '}
+                    <View style={s.nameRow}>
+                      <View
+                        style={[s.flourish, { backgroundColor: secondary }]}
+                      />
+                      <Text
+                        style={[s.name, { color: ink }]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        maxFontSizeMultiplier={1.25}
+                      >
+                        {display.name}
+                      </Text>
+                      <View
+                        style={[s.flourish, { backgroundColor: secondary }]}
+                      />
+                    </View>
                     <Text
                       style={[
-                        s.countdownHighlight,
-                        { color: standardAccentHex },
+                        s.clock,
+                        compact && s.compactClock,
+                        { color: ink },
                       ]}
+                      maxFontSizeMultiplier={1.2}
+                      adjustsFontSizeToFit
+                      numberOfLines={1}
                     >
-                      {countdownLabel}
+                      {time.replace(/\s*[ap]m$/i, '')}
+                      <Text style={s.meridiem}>
+                        {time.match(/\s*[ap]m$/i)?.[0]}
+                      </Text>
                     </Text>
-                  </Text>
-                </View>
-                {prayerPeriodNote ? (
-                  <SazdaText
-                    variant="caption"
-                    color={standardOn}
-                    style={s.prayerPeriodNote}
-                  >
-                    {prayerPeriodNote}
-                  </SazdaText>
-                ) : null}
-                <SazdaText
-                  variant="caption"
-                  color={standardOn}
-                  style={s.prayerFootnote}
-                >
-                  {methodNote}
-                </SazdaText>
-                <SazdaText
-                  variant="caption"
-                  color={standardOn}
-                  style={s.prayerFootnoteMuted}
-                >
-                  {locationLine}
-                </SazdaText>
-              </>
+                  </Pressable>
+                  <Animated.View pointerEvents="none" style={remainingMotion}>
+                    {preview ? (
+                      <View style={s.countdown}>
+                        <Text
+                          style={[s.remaining, { color: secondary }]}
+                          maxFontSizeMultiplier={1.35}
+                        >
+                          Release to return
+                        </Text>
+                      </View>
+                    ) : (
+                      <Countdown
+                        color={ink}
+                        secondary={secondary}
+                        key={hero.nextPrayerAt.getTime()}
+                        name={prayerDisplayLabel(hero.countdownTargetName)}
+                        upcoming={display.upcoming}
+                        target={hero.nextPrayerAt.getTime()}
+                      />
+                    )}
+                  </Animated.View>
+                </Animated.View>
+              </Animated.View>
+            ) : (
+              <Animated.View
+                key={title}
+                entering={reduced ? undefined : FadeIn.duration(430)}
+                exiting={reduced ? undefined : FadeOut.duration(120)}
+                style={[s.content, short && s.short]}
+              >
+                <Text style={[s.prompt, { color: ink }]}>{title}</Text>
+                {busy ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={ink}
+                    style={s.spinner}
+                  />
+                ) : (
+                  <>
+                    <Text style={[s.promptText, { color: ink }]}>{status}</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={action}
+                      onPress={coords ? refetchPrayers : requestLocation}
+                      style={({ pressed }) => [s.button, pressed && s.pressed]}
+                    >
+                      <ActionIcon color="#103F36" size={15} />
+                      <Text style={s.buttonText}>{action}</Text>
+                    </Pressable>
+                  </>
+                )}
+              </Animated.View>
             )}
-            <View
-              pointerEvents="none"
-              style={s.heroStreakCorner}
-              accessibilityLabel={`Salah streak ${streakCount} full days in a row`}
-            >
-              <Award
-                size={14}
-                color={isBetweenPrayers ? c.secondary : standardAccentHex}
-                strokeWidth={2}
-              />
-              <Text
-                style={[
-                  s.heroStreakCornerNum,
-                  { color: isBetweenPrayers ? c.primary : standardAccentHex },
-                ]}
-              >
-                {streakCount}
-              </Text>
-            </View>
           </Animated.View>
-        </View>
+        </Animated.View>
       </Animated.View>
+    </Animated.View>
+  );
+}
 
-      {/* Makruh — overlays the same footprint; vertically centered (Stitch reference). */}
-      <Animated.View
-        style={[s.makruhOverlay, makruhStyle]}
-        pointerEvents={isMakruh ? 'box-none' : 'none'}
-      >
-        <View style={s.makruhCenter}>
-          <View style={[s.makruhCard, { backgroundColor: '#fed65b' }]}>
-            <MakruhCardPattern color="#064e3b" />
-            <View style={s.makruhWatermark} pointerEvents="none">
-              <Svg width={150} height={150} viewBox="0 0 24 24" fill="#735c00">
-                <Path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
-              </Svg>
-            </View>
-            <View style={s.makruhInner}>
-              <View style={s.makruhBadgeRow}>
-                <View style={[s.makruhBadge, { backgroundColor: '#735c00' }]}>
-                  <SazdaText variant="label" style={s.makruhBadgeText}>
-                    MAKRUH
-                  </SazdaText>
-                </View>
-                <Clock3 size={20} color="#735c00" strokeWidth={2.5} />
-              </View>
-              <SazdaText
-                variant="caption"
-                style={[s.makruhContextLine, { color: '#745c00' }]}
-              >
-                Optional prayer is discouraged during this window — follow your madhhab.
-              </SazdaText>
-              <SazdaText
-                variant="headlineMedium"
-                style={[s.makruhTitle, { color: '#745c00' }]}
-              >
-                {makruhDetails.title}
-              </SazdaText>
-              <SazdaText
-                variant="bodyMedium"
-                style={[s.makruhBody, { color: '#745c00' }]}
-              >
-                {makruhDetails.body}
-              </SazdaText>
-              <View
-                style={[
-                  s.makruhDivider,
-                  { borderTopColor: 'rgba(115,92,0,0.1)' },
-                ]}
-              >
-                <View style={s.makruhStatCol}>
-                  <SazdaText
-                    variant="caption"
-                    style={[s.makruhStatLabel, { color: '#745c00' }]}
-                  >
-                    Wait time
-                  </SazdaText>
-                  <SazdaText
-                    variant="titleSm"
-                    style={[s.makruhStatValue, { color: '#003527' }]}
-                  >
-                    {waitRemaining}
-                  </SazdaText>
-                </View>
-                <View style={[s.makruhStatCol, s.makruhStatColRight]}>
-                  <SazdaText
-                    variant="caption"
-                    style={[s.makruhStatLabel, { color: '#745c00' }]}
-                  >
-                    Next prayer
-                  </SazdaText>
-                  <SazdaText
-                    variant="titleSm"
-                    style={[s.makruhNextValue, { color: '#003527' }]}
-                  >
-                    {nextAtLine}
-                  </SazdaText>
-                </View>
-              </View>
-              {/* Optional footnotes mapped in primary color for legibility */}
-              <SazdaText
-                variant="caption"
-                style={[s.makruhFoot, { color: '#745c00' }]}
-              >
-                {methodNote}
-              </SazdaText>
-              <SazdaText
-                variant="caption"
-                style={[s.makruhFootMuted, { color: '#745c00' }]}
-              >
-                {locationLine}
-              </SazdaText>
-            </View>
-          </View>
-        </View>
-      </Animated.View>
+export function PrayerGuidance({
+  times,
+  color,
+}: {
+  times: UsePrayerTimesHomeResult;
+  color: string;
+}) {
+  const { hero } = times;
+  if (!hero) return null;
+  const period = hero.currentPeriod;
+  const morning = period === 'MakruhSunrise';
+  const evening = period === 'MakruhSunset';
+  if (!morning && !evening && period !== 'MakruhBeforeDhuhr') return null;
+  const Icon = morning ? Sunrise : evening ? Sunset : Sun;
+  const message = morning
+    ? `Estimated sunrise waiting period until ${formatTime12h(
+        hero.headlineTime,
+      )}. Follow your madhhab for guidance on voluntary prayers.`
+    : evening
+    ? 'Sunset is approaching. Follow your madhhab for guidance on voluntary prayers.'
+    : hero.periodNote;
+  return (
+    <View style={s.note}>
+      <Icon size={18} color={color} />
+      <Text style={[s.noteText, { color }]}>{message}</Text>
     </View>
   );
 }
 
-export type DualHeroStyleOptions = {
-  /** Fajr ended, before Dhuhr — warm gold hero (Stitch “between prayers”). */
-  betweenPrayers?: boolean;
-};
-
-export function createDualHeroStyles(
-  c: AppPalette,
-  scheme: ResolvedScheme,
-  opts?: DualHeroStyleOptions,
-) {
-  const between = opts?.betweenPrayers === true;
-
-  const cardShadow = between
-    ? scheme === 'dark'
-      ? 'rgba(0,0,0,0.45)'
-      : 'rgba(115, 92, 0, 0.22)'
-    : scheme === 'dark'
-    ? 'rgba(0,0,0,0.35)'
-    : 'rgba(6, 78, 59, 0.25)';
-  const makruhShadow =
-    scheme === 'dark' ? 'rgba(0,0,0,0.45)' : 'rgba(115, 92, 0, 0.14)';
-
-  const subMutedOpacity = 0.58;
-  const footMutedOpacity = 0.65;
-
-  return StyleSheet.create({
-    dualWrap: {
-      position: 'relative',
-      width: '100%',
-      overflow: 'visible',
-    },
-    standardColumn: {
-      width: '100%',
-    },
-    standardInner: {
-      position: 'relative',
-      width: '100%',
-    },
-    prayerGlow: {
-      position: 'absolute',
-      left: -4,
-      right: -4,
-      top: 4,
-      bottom: -8,
-      backgroundColor: 'transparent',
-      borderRadius: radius.md + 8,
-    },
-    makruhOverlay: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      top: 0,
-      bottom: 0,
-      justifyContent: 'center',
-      zIndex: 4,
-    },
-    makruhCenter: {
-      width: '100%',
-      paddingVertical: spacing.xs,
-    },
-    prayerCard: {
-      position: 'relative',
-      backgroundColor: 'transparent',
-      borderRadius: radius.md + 8,
-      padding: spacing.xl,
-      alignItems: 'center',
-      shadowColor: cardShadow,
-      shadowOpacity: 1,
-      shadowRadius: 40,
-      shadowOffset: { width: 0, height: 12 },
-      elevation: 10,
-    },
-    /** Stitch `makruh.html` amber status card — between-prayers home hero. */
-    betweenStitchCard: {
-      alignItems: 'flex-start',
-      overflow: 'hidden',
-      alignSelf: 'stretch',
-      width: '100%',
-      paddingTop: spacing.md,
-      paddingBottom: spacing.md,
-      paddingLeft: spacing.lg,
-      paddingRight: spacing.lg,
-      shadowColor: between
-        ? scheme === 'dark'
-          ? 'rgba(0,0,0,0.45)'
-          : 'rgba(115, 92, 0, 0.1)'
-        : cardShadow,
-      shadowOffset: { width: 0, height: between ? 16 : 12 },
-      shadowRadius: between ? 22 : 40,
-      elevation: between ? 12 : 10,
-    },
-    betweenWatermark: {
-      position: 'absolute',
-      right: -24,
-      top: -24,
-      opacity: 0.1,
-    },
-    betweenStitchInner: {
-      width: '100%',
-      gap: spacing.xs,
-      zIndex: 2,
-    },
-    betweenBadgeCompact: {
-      paddingVertical: 3,
-      paddingHorizontal: 10,
-    },
-    betweenBadgeText: {
-      ...getFontConfig(fontFamilies.body, '800'),
-      fontSize: 9,
-      letterSpacing: 1.6,
-      textTransform: 'uppercase',
-      color: c.white,
-    },
-    betweenTitle: {
-      ...getFontConfig(fontFamilies.headline, '800'),
-      fontSize: 20,
-      letterSpacing: -0.35,
-      marginTop: 0,
-      lineHeight: 24,
-    },
-    betweenTimeLine: {
-      ...getFontConfig(fontFamilies.headline, '900'),
-      fontSize: 17,
-      letterSpacing: -0.45,
-      marginTop: 0,
-      lineHeight: 22,
-    },
-    betweenBody: {
-      fontFamily: fontFamilies.body,
-      fontSize: 13,
-      lineHeight: 19,
-      marginTop: 0,
-      opacity: 0.85,
-      paddingRight: spacing.sm,
-    },
-    betweenPrayersDivider: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      justifyContent: 'space-between',
-      marginTop: spacing.sm,
-      paddingTop: spacing.md,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      gap: spacing.md,
-    },
-    betweenStatLabel: {
-      ...getFontConfig(fontFamilies.body, '800'),
-      opacity: 0.62,
-      letterSpacing: 1.6,
-      fontSize: 10,
-      textTransform: 'uppercase',
-      marginBottom: 2,
-    },
-    betweenStatValue: {
-      ...getFontConfig(fontFamilies.headline, '900'),
-      fontSize: 17,
-      letterSpacing: -0.4,
-      lineHeight: 22,
-    },
-    betweenNextValue: {
-      ...getFontConfig(fontFamilies.headline, '800'),
-      fontSize: 14,
-      letterSpacing: -0.25,
-      textAlign: 'right',
-      lineHeight: 18,
-      marginTop: 2,
-    },
-    betweenFoot: {
-      marginTop: spacing.sm,
-      opacity: 0.75,
-      textAlign: 'center',
-      fontSize: 11,
-      lineHeight: 15,
-    },
-    betweenFootMuted: {
-      marginTop: spacing.xxs,
-      opacity: subMutedOpacity,
-      textAlign: 'center',
-      fontSize: 10,
-      lineHeight: 14,
-    },
-    heroStreakCorner: {
-      position: 'absolute',
-      top: spacing.lg,
-      right: spacing.lg,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      zIndex: 4,
-      opacity: 0.72,
-    },
-    heroStreakCornerNum: {
-      ...getFontConfig(fontFamilies.headline, '800'),
-      fontSize: 15,
-      letterSpacing: -0.35,
-    },
-    prayerKicker: {
-      opacity: 0.85,
-      marginBottom: spacing.md,
-      letterSpacing: 2,
-    },
-    prayerTitleRow: {
-      flexDirection: 'row',
-      alignItems: 'baseline',
-      flexWrap: 'wrap',
-      justifyContent: 'center',
-      gap: spacing.sm,
-      marginBottom: spacing.sm,
-    },
-    prayerName: {
-      fontSize: 44,
-      lineHeight: 48,
-    },
-    prayerTime: {
-      fontSize: 26,
-    },
-    countdownPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-      marginTop: spacing.lg,
-      paddingHorizontal: spacing.xl,
-      paddingVertical: spacing.sm + 2,
-      borderRadius: radius.full,
-      backgroundColor: between
-        ? scheme === 'dark'
-          ? 'rgba(255,255,255,0.1)'
-          : 'rgba(0, 53, 39, 0.12)'
-        : scheme === 'dark'
-        ? 'rgba(255,255,255,0.06)'
-        : 'rgba(255,255,255,0.08)',
-    },
-    countdownText: {
-      ...getFontConfig(fontFamilies.body, '600'),
-      fontSize: 14,
-    },
-    countdownHighlight: {
-      ...getFontConfig(fontFamilies.body, '600'),
-      fontSize: 14,
-    },
-    prayerPeriodNote: {
-      marginTop: spacing.sm,
-      paddingHorizontal: spacing.md,
-      opacity: 0.88,
-      textAlign: 'center',
-      lineHeight: 18,
-      fontSize: 11,
-    },
-    prayerFootnote: {
-      marginTop: spacing.md,
-      opacity: 0.9,
-      textAlign: 'center',
-    },
-    prayerFootnoteMuted: {
-      marginTop: spacing.xs,
-      opacity: footMutedOpacity,
-      textAlign: 'center',
-      fontSize: 11,
-    },
-
-    makruhCard: {
-      borderRadius: radius.md + 8,
-      overflow: 'hidden',
-      paddingVertical: spacing.lg + 2,
-      paddingHorizontal: spacing.lg,
-      maxWidth: '100%',
-      alignSelf: 'center',
-      width: '100%',
-      shadowColor: makruhShadow,
-      shadowOpacity: 1,
-      shadowRadius: 28,
-      shadowOffset: { width: 0, height: 14 },
-      elevation: 9,
-    },
-    makruhWatermark: {
-      position: 'absolute',
-      right: -30,
-      top: -30,
-      opacity: 0.1,
-    },
-    makruhInner: {
-      gap: spacing.sm,
-    },
-    makruhBadgeRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-    },
-    makruhBadge: {
-      paddingHorizontal: 12,
-      paddingVertical: 4,
-      borderRadius: 99,
-    },
-    makruhBadgeText: {
-      ...getFontConfig(fontFamilies.body, '700'),
-      letterSpacing: 2.0,
-      fontSize: 10,
-      color: '#ffffff',
-    },
-    makruhContextLine: {
-      ...getFontConfig(fontFamilies.body, '600'),
-      fontSize: 12,
-      lineHeight: 17,
-      opacity: 0.92,
-      marginTop: 2,
-    },
-    makruhTitle: {
-      ...getFontConfig(fontFamilies.headline, '800'),
-      fontSize: 24,
-      letterSpacing: -0.4,
-      marginTop: spacing.xs,
-    },
-    makruhBody: {
-      opacity: 0.88,
-      lineHeight: 22,
-      fontSize: 15,
-      marginTop: 2,
-      paddingRight: spacing.sm,
-    },
-    makruhDivider: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      justifyContent: 'space-between',
-      marginTop: spacing.md,
-      paddingTop: spacing.lg,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      gap: spacing.md,
-    },
-    makruhStatCol: {
-      flex: 1,
-      minWidth: 0,
-    },
-    makruhStatColRight: {
-      alignItems: 'flex-end',
-    },
-    makruhStatLabel: {
-      ...getFontConfig(fontFamilies.body, '800'),
-      opacity: 0.62,
-      letterSpacing: 1.2,
-      fontSize: 9,
-      textTransform: 'uppercase',
-      marginBottom: 4,
-    },
-    makruhStatValue: {
-      ...getFontConfig(fontFamilies.headline, '900'),
-      fontSize: 19,
-      letterSpacing: -0.45,
-    },
-    makruhNextValue: {
-      ...getFontConfig(fontFamilies.headline, '800'),
-      fontSize: 16,
-      letterSpacing: -0.25,
-      textAlign: 'right',
-    },
-    makruhFoot: {
-      marginTop: spacing.md,
-      opacity: 0.72,
-      textAlign: 'center',
-      fontSize: 11,
-    },
-    makruhFootMuted: {
-      opacity: subMutedOpacity,
-      textAlign: 'center',
-      fontSize: 10,
-    },
-  });
-}
+const s = StyleSheet.create({
+  garden: { position: 'absolute', left: 0, right: 0, bottom: 22 },
+  roll: { flexDirection: 'row', alignItems: 'center' },
+  slot: { overflow: 'hidden' },
+  hero: { backgroundColor: '#071E32' },
+  readout: { justifyContent: 'flex-start', paddingHorizontal: 18 },
+  timeGroup: {
+    alignItems: 'center',
+    maxWidth: '100%',
+    transformOrigin: 'top center',
+  },
+  timeButton: { alignItems: 'center', maxWidth: '100%' },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+  },
+  flourish: { height: 1, width: 29, opacity: 0.36 },
+  content: {
+    alignItems: 'center',
+    paddingTop: 11,
+    paddingBottom: 10,
+    paddingHorizontal: 32,
+    minHeight: 155,
+    justifyContent: 'center',
+  },
+  short: { paddingTop: 4, paddingBottom: 6, minHeight: 138 },
+  kicker: {
+    ...getFontConfig(fontFamilies.body, '600'),
+    fontSize: 12,
+    color: '#FFE4B1',
+    letterSpacing: 2.4,
+    lineHeight: 17,
+    textTransform: 'uppercase',
+  },
+  name: {
+    ...getFontConfig(fontFamilies.arabic, '700'),
+    color: '#FFF4DF',
+    includeFontPadding: false,
+    fontSize: 44,
+    lineHeight: 52,
+    letterSpacing: -0.6,
+    flexShrink: 1,
+  },
+  clock: {
+    ...getFontConfig(fontFamilies.headline, '700'),
+    color: '#FFFFFF',
+    fontSize: 78,
+    lineHeight: 87,
+    letterSpacing: -3,
+    marginTop: -12,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  compactClock: { fontSize: 63, lineHeight: 74, marginTop: -9 },
+  meridiem: {
+    ...getFontConfig(fontFamilies.headline, '700'),
+    fontSize: 28,
+    letterSpacing: -0.5,
+  },
+  countdown: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    columnGap: 14,
+    rowGap: 3,
+    marginTop: 3,
+  },
+  upcoming: {
+    ...getFontConfig(fontFamilies.body, '600'),
+    color: '#FFFFFF',
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  remaining: {
+    ...getFontConfig(fontFamilies.body, '600'),
+    color: '#FFE4B1',
+    fontSize: 17,
+    fontVariant: ['tabular-nums'],
+  },
+  prompt: {
+    ...getFontConfig(fontFamilies.arabic, '700'),
+    color: '#FFF1D3',
+    includeFontPadding: false,
+    textAlign: 'center',
+    fontSize: 34,
+    lineHeight: 43,
+    letterSpacing: -0.55,
+  },
+  promptText: {
+    textAlign: 'center',
+    maxWidth: 280,
+    ...getFontConfig(fontFamilies.body, '500'),
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 2,
+    color: '#F0F5EF',
+  },
+  button: {
+    marginTop: 14,
+    paddingHorizontal: 21,
+    paddingVertical: 11,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderRadius: 24,
+    backgroundColor: '#FFE5AC',
+  },
+  buttonText: {
+    ...getFontConfig(fontFamilies.body, '800'),
+    color: '#103F36',
+    fontSize: 14,
+    flexShrink: 1,
+  },
+  pressed: { opacity: 0.78 },
+  spinner: { marginTop: 18 },
+  note: {
+    flexDirection: 'row',
+    gap: 9,
+    marginBottom: 16,
+    paddingHorizontal: 5,
+  },
+  noteText: {
+    ...getFontConfig(fontFamilies.body, '500'),
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+});

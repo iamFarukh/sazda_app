@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const client = axios.create({
   baseURL: 'https://api.alquran.cloud/v1',
-  timeout: 25_000,
+  timeout: 10_000,
 });
 
 export type QuranApiSurah = {
@@ -59,9 +59,19 @@ export async function fetchSurahAyahs(surahNumber: number): Promise<{
   return { surah, ayahs };
 }
 
-/**
- * Arabic (Uthmani) + English (Sahih International) + per-ayah audio (Mishary Alafasy).
- */
+// Recitation is optional. Never gate reading or offline downloads on this request.
+export async function fetchRecitationUrls(surahNumber: number): Promise<Record<number, string>> {
+  const { data } = await client.get<SurahDetailResponse>(
+    `/surah/${surahNumber}/ar.alafasy`, { timeout: 7000 },
+  );
+  const urls: Record<number, string> = {};
+  for (const row of data.data.ayahs) {
+    if (row.audio) urls[row.numberInSurah] = row.audio;
+  }
+  if (!Object.keys(urls).length) throw new Error('No recitation available');
+  return urls;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -76,7 +86,7 @@ export async function fetchSurahReaderDataWithRetry(
   surah: QuranApiSurah;
   ayahs: AyahReaderRow[];
 }> {
-  const maxAttempts = opts?.maxAttempts ?? 5;
+  const maxAttempts = opts?.maxAttempts ?? 2;
   let last: unknown;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
@@ -84,7 +94,7 @@ export async function fetchSurahReaderDataWithRetry(
     } catch (e) {
       last = e;
       const backoff = Math.min(8000, 400 * 2 ** attempt);
-      await sleep(backoff);
+      if (attempt + 1 < maxAttempts) await sleep(backoff);
     }
   }
   throw last instanceof Error ? last : new Error('fetchSurahReaderData failed');
@@ -94,24 +104,15 @@ export async function fetchSurahReaderData(surahNumber: number): Promise<{
   surah: QuranApiSurah;
   ayahs: AyahReaderRow[];
 }> {
-  const [editionsRes, audioRes] = await Promise.all([
-    client.get<{ data: EditionSurah[] }>(`/surah/${surahNumber}/editions/quran-uthmani,en.sahih`),
-    client.get<SurahDetailResponse>(`/surah/${surahNumber}/ar.alafasy`),
-  ]);
-
+  const editionsRes = await client.get<{data: EditionSurah[]}>(
+    `/surah/${surahNumber}/editions/quran-uthmani,en.sahih`,
+  );
   const editions = editionsRes.data.data;
   const arabicEdition = editions.find(e => e.edition.identifier === 'quran-uthmani');
   const enEdition = editions.find(e => e.edition.identifier === 'en.sahih');
   if (!arabicEdition?.ayahs?.length) {
     throw new Error('Arabic text missing');
   }
-
-  const audioPayload = audioRes.data.data;
-  const audioAyahs = audioPayload.ayahs;
-  const audioMap = new Map<number, string | undefined>();
-  audioAyahs?.forEach(a => {
-    if (a.audio) audioMap.set(a.numberInSurah, a.audio);
-  });
 
   const arAyahs = arabicEdition.ayahs;
   const surah: QuranApiSurah = {
@@ -132,7 +133,6 @@ export async function fetchSurahReaderData(surahNumber: number): Promise<{
     numberInSurah: a.numberInSurah,
     arabic: a.text.trim(),
     translation: enByNum.get(a.numberInSurah),
-    audioUrl: audioMap.get(a.numberInSurah) ?? null,
   }));
 
   return { surah, ayahs };

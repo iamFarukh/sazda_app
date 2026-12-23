@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
+  useReducedMotion,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -16,6 +18,7 @@ const ORB = 256;
 const R = ORB / 2 - 3;
 
 type Props = {
+  active?: boolean;
   primary: string;
   primaryContainer: string;
   iconColor: string;
@@ -32,7 +35,7 @@ function ExpandingRipple({
 }: {
   id: number;
   rippleColor: string;
-  onDone: () => void;
+  onDone: (id: number) => void;
 }) {
   const scale = useSharedValue(0.52);
   const opacity = useSharedValue(0.38);
@@ -40,7 +43,7 @@ function ExpandingRipple({
   useEffect(() => {
     scale.value = 0.52;
     opacity.value = 0.38;
-    scale.value = withTiming(2.35, {
+    scale.value = withTiming((ORB + 66) / ORB, {
       duration: 900,
       easing: Easing.out(Easing.cubic),
     });
@@ -48,7 +51,7 @@ function ExpandingRipple({
       duration: 900,
       easing: Easing.out(Easing.quad),
     });
-    const t = setTimeout(onDone, 920);
+    const t = setTimeout(() => onDone(id), 920);
     return () => clearTimeout(t);
   }, [id, onDone, opacity, scale]);
 
@@ -77,6 +80,7 @@ function ExpandingRipple({
 }
 
 export function TasbeehTapOrb({
+  active = true,
   primary,
   primaryContainer,
   iconColor,
@@ -84,6 +88,7 @@ export function TasbeehTapOrb({
   onPress,
   scheme,
 }: Props) {
+  const reduced = useReducedMotion();
   const gid = useId().replace(/:/g, '');
   const gradId = `tasbeehOrb-${gid}`;
 
@@ -94,15 +99,12 @@ export function TasbeehTapOrb({
 
   const [ripples, setRipples] = useState<number[]>([]);
 
-  const spawnRipple = useCallback(() => {
-    setRipples(prev => [...prev, Date.now()]);
-  }, []);
-
   const removeRipple = useCallback((id: number) => {
     setRipples(prev => prev.filter(x => x !== id));
   }, []);
 
   useEffect(() => {
+    if (!active || reduced) return;
     outerPulse.value = withRepeat(
       withSequence(
         withTiming(0.72, { duration: 2200, easing: Easing.inOut(Easing.sin) }),
@@ -117,17 +119,21 @@ export function TasbeehTapOrb({
       ),
       -1,
     );
-  }, [midPulse, outerPulse]);
+    return () => {
+      cancelAnimation(outerPulse);
+      cancelAnimation(midPulse);
+    };
+  }, [active, reduced, midPulse, outerPulse]);
 
   useEffect(() => {
-    if (tapTick <= 0) return;
+    if (tapTick <= 0 || reduced) return;
     dropScale.value = withSequence(
       withTiming(0.82, { duration: 55, easing: Easing.out(Easing.quad) }),
       withSpring(1.18, { damping: 8, stiffness: 320, mass: 0.45 }),
       withSpring(1, { damping: 14, stiffness: 220 }),
     );
-    spawnRipple();
-  }, [tapTick, dropScale, spawnRipple]);
+    setRipples(prev => [...prev.slice(-7), tapTick]);
+  }, [tapTick, dropScale, reduced]);
 
   const orbAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: orbScale.value }],
@@ -180,7 +186,7 @@ export function TasbeehTapOrb({
       </Animated.View>
 
       {ripples.map(id => (
-        <ExpandingRipple key={id} id={id} rippleColor={rippleStroke} onDone={() => removeRipple(id)} />
+        <ExpandingRipple key={id} id={id} rippleColor={rippleStroke} onDone={removeRipple} />
       ))}
 
       <Pressable
@@ -243,12 +249,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   decorOuter: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   decorMid: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -257,7 +263,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   rippleHost: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1,
@@ -292,7 +298,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
   },
   iconLayer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },

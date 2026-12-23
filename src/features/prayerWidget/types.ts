@@ -11,6 +11,9 @@ export type PrayerWidgetMakruhVariant =
 export type PrayerWidgetTimelineEntry = {
   /** When the widget should update to this state (epoch ms). */
   atMs: number;
+  dateKey: string;
+  schedule: PrayerWidgetSnapshot['schedule'];
+  isStale?: boolean;
   mode: PrayerWidgetMode;
   makruhVariant?: PrayerWidgetMakruhVariant;
   title: string;

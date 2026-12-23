@@ -1,180 +1,97 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
-  Image,
-  Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
+  Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  FadeIn,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
 import { GoogleGLogo } from '../../components/atoms/GoogleGLogo';
 import { getFirebaseAuth } from '../../services/firebase/client';
 import type { AuthStackParamList } from '../../navigation/types';
-import { isFirebaseConfigured, isGoogleSignInConfigured } from '../../config/firebasePublic';
-import { spacing } from '../../theme/spacing';
-import { fontFamilies } from '../../theme/typography';
+import {
+  isFirebaseConfigured,
+  isGoogleSignInConfigured,
+} from '../../config/firebasePublic';
 import { useAuthStore } from '../../store/authStore';
-import { useThemePalette } from '../../theme/useThemePalette';
+import { useAppStore } from '../../store/appStore';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
+import { MotionPressable } from '../../components/atoms/MotionPressable';
+import { phase, loginLayout } from '../onboarding/journeyMotion';
+import { ReplayOnboardingButton } from '../onboarding/ReplayOnboardingButton';
+import { LoginNight, night } from './LoginNight';
 
-type Nav = NativeStackNavigationProp<AuthStackParamList, 'SignIn'>;
-
-const { height: SCREEN_H } = Dimensions.get('window');
-
-function SignInDecor({ surface, primaryContainer, secondaryContainer }: { surface: string; primaryContainer: string; secondaryContainer: string }) {
-  return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
-      <View
-        style={{
-          position: 'absolute',
-          top: -SCREEN_H * 0.08,
-          left: -SCREEN_H * 0.12,
-          width: SCREEN_H * 0.45,
-          height: SCREEN_H * 0.45,
-          borderRadius: SCREEN_H * 0.225,
-          backgroundColor: secondaryContainer,
-          opacity: 0.12,
-        }}
-      />
-      <View
-        style={{
-          position: 'absolute',
-          bottom: -SCREEN_H * 0.1,
-          right: -SCREEN_H * 0.1,
-          width: SCREEN_H * 0.42,
-          height: SCREEN_H * 0.42,
-          borderRadius: SCREEN_H * 0.21,
-          backgroundColor: primaryContainer,
-          opacity: 0.08,
-        }}
-      />
-      <View
-        style={{
-          position: 'absolute',
-          top: SCREEN_H * 0.22,
-          alignSelf: 'center',
-          width: SCREEN_H * 0.7,
-          height: SCREEN_H * 0.7,
-          borderRadius: SCREEN_H * 0.35,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: surface,
-          opacity: 0.06,
-        }}
-      />
-      <View
-        style={{
-          position: 'absolute',
-          top: SCREEN_H * 0.26,
-          alignSelf: 'center',
-          width: SCREEN_H * 0.55,
-          height: SCREEN_H * 0.55,
-          borderRadius: SCREEN_H * 0.275,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: primaryContainer,
-          opacity: 0.05,
-        }}
-      />
-    </View>
-  );
+function useArrival(time: SharedValue<number>, start: number) {
+  return useAnimatedStyle(() => {
+    const t = phase(time.value, start, start + 0.36);
+    return { opacity: t, transform: [{ translateY: (1 - t) * 14 }] };
+  });
 }
 
 export function SignInScreen() {
-  const navigation = useNavigation<Nav>();
+  const navigation =
+    useNavigation<NativeStackNavigationProp<AuthStackParamList, 'SignIn'>>();
   const signInAsGuest = useAuthStore(s => s.signInAsGuest);
   const signInWithGoogle = useAuthStore(s => s.signInWithGoogle);
-  const { colors: c, scheme } = useThemePalette();
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
-
-  const styles = useMemo(
-    () =>
-      StyleSheet.create({
-        safe: { flex: 1, backgroundColor: c.surface },
-        scrollContent: {
-          flexGrow: 1,
-          paddingHorizontal: spacing.lg,
-          paddingTop: spacing.x3xl,
-          paddingBottom: spacing.xl,
-          minHeight: SCREEN_H * 0.92,
-          justifyContent: 'space-between',
-        },
-        header: { alignItems: 'center', marginBottom: spacing.xl },
-        brandIcon: {
-          width: 72,
-          height: 72,
-          borderRadius: 16,
-          overflow: 'hidden',
-          marginBottom: spacing.md,
-          shadowColor: '#003527',
-          shadowOffset: { width: 0, height: 6 },
-          shadowOpacity: 0.22,
-          shadowRadius: 14,
-          elevation: 8,
-        },
-        brandIconImage: {
-          width: '100%',
-          height: '100%',
-        },
-        hero: { alignItems: 'center', paddingHorizontal: spacing.sm, marginBottom: spacing.x3xl },
-        googleBtn: {
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: spacing.md,
-          backgroundColor: c.surfaceContainerLowest,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: scheme === 'dark' ? c.outlineVariant : 'rgba(191, 201, 195, 0.45)',
-          paddingVertical: spacing.lg,
-          paddingHorizontal: spacing.xl,
-          borderRadius: 999,
-          minHeight: 56,
-          maxWidth: 400,
-          alignSelf: 'center',
-          width: '100%',
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: 1 },
-          shadowOpacity: 0.06,
-          shadowRadius: 3,
-          elevation: 2,
-        },
-        guestBtn: { paddingVertical: spacing.lg, alignItems: 'center' },
-        guestText: {
-          fontFamily: fontFamilies.body,
-          fontSize: 16,
-          fontWeight: '600',
-        },
-        footer: { alignItems: 'center', paddingVertical: spacing.lg, opacity: 0.4 },
-        err: {
-          marginTop: spacing.md,
-          textAlign: 'center',
-          maxWidth: 340,
-          alignSelf: 'center',
-          paddingHorizontal: spacing.sm,
-        },
-        pressed: { opacity: 0.92, transform: [{ scale: 0.98 }] },
-        centerBlock: { flex: 1, justifyContent: 'center' },
-      }),
-    [c, scheme],
+  const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  const { markY, compact, smallBrand, sceneHeight } = loginLayout(
+    height,
+    insets.top,
+    fontScale,
   );
-
+  const reduced = useReducedMotion();
+  // Capture the entry once. Clearing the onboarding overlay must never restart it.
+  const [fromTour] = useState(
+    () => useAppStore.getState().onboardingExit === 'finish',
+  );
+  const time = useSharedValue(reduced ? 1 : 0);
+  useEffect(() => {
+    if (reduced) {
+      time.value = 1;
+      return;
+    }
+    // The moon lands as the 1.28 s onboarding reveal begins uncovering the sky.
+    time.value = withDelay(
+      fromTour ? 680 : 0,
+      withTiming(1, {
+        duration: fromTour ? 1220 : 880,
+        easing: Easing.linear,
+      }),
+    );
+    return () => cancelAnimation(time);
+  }, [fromTour, reduced, time]);
+  const greeting = useArrival(time, fromTour ? 0.23 : 0);
+  const primary = useArrival(time, fromTour ? 0.32 : 0.08);
+  const secondary = useArrival(time, fromTour ? 0.39 : 0.15);
+  const replay = useArrival(time, fromTour ? 0.46 : 0.22);
   const onGoogle = async () => {
+    if (pending.current) return;
     setError(null);
-    if (!isFirebaseConfigured()) {
-      setError(
-        'Firebase web config is missing or still has placeholders in src/config/firebasePublic.ts.',
-      );
+    if (!isFirebaseConfigured() || !isGoogleSignInConfigured()) {
+      setError('Google sign-in is unavailable in this build.');
       return;
     }
-    if (!isGoogleSignInConfigured()) {
-      setError(
-        'Add googleWebClientId in firebasePublic.ts: Google Cloud Console → APIs & Credentials → OAuth 2.0 Client IDs → open the Web client → copy Client ID.',
-      );
-      return;
-    }
+    pending.current = true;
     setBusy(true);
     try {
       const r = await signInWithGoogle();
@@ -189,117 +106,182 @@ export function SignInScreen() {
     } catch {
       setError('Something went wrong. Try again.');
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <SignInDecor surface={c.surface} primaryContainer={c.primaryContainer} secondaryContainer={c.secondaryContainer} />
+    <View style={s.root}>
+      <StatusBar barStyle="light-content" />
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled">
-        <View>
-          <View style={styles.header}>
-            <View style={styles.brandIcon} accessibilityRole="image" accessibilityLabel="Sazda app logo">
-              <Image
-                source={require('../../assets/images/sazda-app-icon.png')}
-                style={styles.brandIconImage}
-                resizeMode="cover"
-              />
-            </View>
-            <SazdaText
-              variant="headlineLarge"
-              color="primary"
-              style={{
-                fontFamily: fontFamilies.headline,
-                fontSize: 34,
-                fontWeight: '800',
-                letterSpacing: -0.5,
-              }}>
-              Sazda
-            </SazdaText>
-          </View>
-
-          <View style={styles.centerBlock}>
-            <View style={styles.hero}>
-              <SazdaText
-                variant="headlineLarge"
-                color="primary"
-                align="center"
-                style={{
-                  fontFamily: fontFamilies.headline,
-                  fontSize: 30,
-                  lineHeight: 36,
-                  fontWeight: '800',
-                  marginBottom: spacing.md,
-                  letterSpacing: -0.6,
-                }}>
-                Welcome to your Digital Sanctuary
-              </SazdaText>
-              <SazdaText variant="bodyMedium" color="onSurfaceVariant" align="center" style={{ maxWidth: 360, opacity: 0.82, lineHeight: 24 }}>
-                Sign in to sync your spiritual journey, progress, and daily insights across all your devices.
-              </SazdaText>
-            </View>
-
-            <Pressable
-              disabled={busy}
-              onPress={onGoogle}
-              accessibilityRole="button"
-              accessibilityLabel="Sign in with Google"
-              style={({ pressed }) => [styles.googleBtn, pressed && !busy && styles.pressed, busy && { opacity: 0.72 }]}>
-              {busy ? (
-                <ActivityIndicator color={c.primary} />
-              ) : (
-                <>
-                  <GoogleGLogo size={24} />
-                  <SazdaText
-                    variant="bodyMedium"
-                    color="onSurface"
-                    style={{ fontWeight: '600', letterSpacing: 0.25 }}>
-                    Sign in with Google
-                  </SazdaText>
-                </>
-              )}
-            </Pressable>
-
-            {error ? (
-              <SazdaText variant="caption" color="error" align="center" style={styles.err}>
+        style={{ marginBottom: insets.bottom }}
+        contentContainerStyle={s.content}
+        bounces={false}
+      >
+        <LoginNight
+          compact={smallBrand}
+          height={sceneHeight}
+          markY={markY}
+          time={time}
+        />
+        <View
+          style={[
+            s.panel,
+            {
+              paddingHorizontal:
+                (compact ? 20 : 26) + Math.max(insets.left, insets.right),
+            },
+          ]}
+        >
+          <Animated.View style={[s.copy, greeting]}>
+            <Text
+              accessibilityRole="header"
+              style={[s.heading, compact && s.compactHeading]}
+            >
+              As-salamu alaykum
+            </Text>
+            <Text style={[s.body, compact && s.compactBody]}>
+              Sign in to sync your Quran bookmarks and prayer history across
+              devices.
+            </Text>
+          </Animated.View>
+          <View style={[s.actions, compact && s.compactActions]}>
+            <Animated.View style={primary}>
+              <MotionPressable
+                disabled={busy}
+                onPress={onGoogle}
+                accessibilityLabel={
+                  busy ? 'Signing in with Google' : 'Sign in with Google'
+                }
+                accessibilityState={{ busy, disabled: busy }}
+                style={[s.button, compact && s.compactButton, s.google]}
+              >
+                {busy ? (
+                  <ActivityIndicator color={night} />
+                ) : (
+                  <GoogleGLogo size={23} />
+                )}
+                <Text style={[s.label, s.googleLabel]}>
+                  {busy ? 'Signing in…' : 'Sign in with Google'}
+                </Text>
+              </MotionPressable>
+            </Animated.View>
+            {error && (
+              <Animated.Text
+                entering={reduced ? undefined : FadeIn.duration(180)}
+                accessibilityLiveRegion="polite"
+                accessibilityRole="alert"
+                style={s.error}
+              >
                 {error}
-              </SazdaText>
-            ) : !isFirebaseConfigured() ? (
-              <SazdaText variant="caption" color="onSurfaceVariant" align="center" style={styles.err}>
-                Add your Firebase web app config in firebasePublic.ts.
-              </SazdaText>
-            ) : !isGoogleSignInConfigured() ? (
-              <SazdaText variant="caption" color="onSurfaceVariant" align="center" style={styles.err}>
-                Set googleWebClientId (OAuth Web client from Google Cloud Console) to finish Google sign-in.
-              </SazdaText>
-            ) : null}
-
-            {__DEV__ ? (
-              <Pressable
-                onPress={signInAsGuest}
-                style={({ pressed }) => [styles.guestBtn, pressed && { opacity: 0.85 }]}
-                accessibilityRole="button"
-                accessibilityLabel="Continue as guest">
-                <SazdaText variant="bodyMedium" color="primary" style={styles.guestText}>
-                  Continue as guest
-                </SazdaText>
-              </Pressable>
-            ) : null}
+              </Animated.Text>
+            )}
+            {__DEV__ && (
+              <Animated.View style={secondary}>
+                <MotionPressable
+                  onPress={signInAsGuest}
+                  disabled={busy}
+                  accessibilityState={{ disabled: busy }}
+                  style={[
+                    s.button,
+                    compact && s.compactButton,
+                    s.guest,
+                    busy && s.disabled,
+                  ]}
+                  accessibilityLabel="Continue as guest"
+                >
+                  <Text style={s.label}>Continue as guest</Text>
+                </MotionPressable>
+              </Animated.View>
+            )}
           </View>
         </View>
-
-        <View style={styles.footer}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.secondary }} />
-            <View style={{ width: 96, height: 1, backgroundColor: c.secondaryContainer }} />
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.secondary }} />
-          </View>
-        </View>
+        <Animated.View style={[s.footer, replay, busy && s.disabled]}>
+          <ReplayOnboardingButton color="#A6C5BB" disabled={busy} />
+        </Animated.View>
       </ScrollView>
-    </SafeAreaView>
+      <View
+        pointerEvents="none"
+        style={[s.statusShade, { height: insets.top + 8 }]}
+      />
+    </View>
   );
 }
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: night },
+  content: { flexGrow: 1, alignItems: 'center', paddingBottom: 10 },
+  statusShade: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundImage:
+      'linear-gradient(to bottom, #05212B 0%, #05212BC9 50%, #05212B00 100%)',
+  },
+  panel: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: 486,
+    justifyContent: 'center',
+    paddingBottom: 14,
+  },
+  copy: { alignItems: 'center', gap: 8 },
+  heading: {
+    ...getFontConfig(fontFamilies.arabic, '700'),
+    fontSize: 38,
+    lineHeight: 52,
+    letterSpacing: -0.9,
+    textAlign: 'center',
+    includeFontPadding: false,
+    color: '#FFF1D3',
+  },
+  compactBody: { fontSize: 14, lineHeight: 20 },
+  compactHeading: { fontSize: 32, lineHeight: 42 },
+  body: {
+    ...getFontConfig(fontFamilies.body, '500'),
+    fontSize: 15,
+    lineHeight: 23,
+    textAlign: 'center',
+    color: '#C1D6CE',
+    maxWidth: 320,
+  },
+  actions: { marginTop: 30, gap: 13 },
+  compactActions: { marginTop: 16, gap: 10 },
+  compactButton: { minHeight: 50, paddingVertical: 12, paddingHorizontal: 14 },
+  disabled: { opacity: 0.5 },
+  button: {
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    minHeight: 58,
+    flexDirection: 'row',
+    gap: 12,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  google: { backgroundColor: '#FFFFFF' },
+  guest: {
+    backgroundColor: '#FFFFFF07',
+    borderWidth: 1,
+    borderColor: '#5C8077',
+  },
+  label: {
+    ...getFontConfig(fontFamilies.body, '700'),
+    fontSize: 16,
+    textAlign: 'center',
+    color: '#F6FAF4',
+    flexShrink: 1,
+  },
+  googleLabel: { color: '#173632' },
+  footer: { alignItems: 'center', marginTop: 4 },
+  error: {
+    ...getFontConfig(fontFamilies.body, '500'),
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    color: '#FFD399',
+  },
+});

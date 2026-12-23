@@ -1,3 +1,4 @@
+import { matchesSurah, parseAyahReference } from '../../services/quran/search';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,7 +18,8 @@ import { TextInput } from '../../components/atoms/TextInput/TextInput';
 import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
 import { JUZ_START } from '../../data/juzBoundaries';
 import type { QuranStackParamList } from '../../navigation/types';
-import { fetchAllSurahs, type QuranApiSurah } from '../../services/quranApi';
+import { useSurahCatalog } from '../../services/quran/catalog';
+import type { QuranApiSurah } from '../../services/quranApi';
 import { isSurahFullyOffline, readManifest } from '../../services/offlineQuran/manifest';
 import {
   scheduleOfflineQuranBootstrapIfNeeded,
@@ -78,11 +80,9 @@ export function SurahListScreen() {
     if (route.params?.initialQuery != null) setQuery(route.params.initialQuery);
   }, [route.params?.initialTab, route.params?.initialQuery]);
 
-  const { data: surahs, isPending, isError, refetch } = useQuery({
-    queryKey: ['quran', 'surahs'],
-    queryFn: fetchAllSurahs,
-    staleTime: 1000 * 60 * 60 * 24,
-  });
+  const { data: surahs, isError, refetch } = useSurahCatalog();
+  const reference = parseAyahReference(query);
+  const juzSearch = /^(?:para|juz)\s*(\d*)$/i.exec(query.trim());
 
   const surahByNumber = useMemo(() => {
     const m = new Map<number, QuranApiSurah>();
@@ -90,19 +90,23 @@ export function SurahListScreen() {
     return m;
   }, [surahs]);
 
-  const filteredSurahs = useMemo(() => {
-    if (!surahs) return [];
-    const q = query.trim().toLowerCase();
-    if (!q) return surahs;
-    return surahs.filter(
-      s =>
-        s.englishName.toLowerCase().includes(q) ||
-        s.englishNameTranslation.toLowerCase().includes(q) ||
-        String(s.number).includes(q) ||
-        s.name.includes(q),
-    );
-  }, [surahs, query]);
+  const filteredSurahs = useMemo(() => surahs.filter(s => matchesSurah(s, query)), [surahs, query]);
+  const juzQuery = juzSearch?.[1] ?? query.trim();
+  const filteredJuz = JUZ_START.filter(j => !juzQuery || j.juz === Number(juzQuery));
+  const filteredBookmarks = bookmarks.filter(b => {
+    const meta = surahByNumber.get(b.surahNumber);
+    return meta && matchesSurah(meta, query) && (!reference || reference.ayah === b.ayahNumber);
+  });
+  const emptyResults = (
+    <Pressable onPress={() => setQuery('')} style={styles.empty} accessibilityRole="button">
+      <SazdaText variant="bodyMedium" color="onSurfaceVariant" align="center">
+        {tab === 'juz' ? 'Try a para number from 1 to 30.' : 'No match. Try a surah name or 2:255.'}
+      </SazdaText>
+      <SazdaText variant="bodyMedium" color="primary" align="center">Clear search</SazdaText>
+    </Pressable>
+  );
 
+  const recentSurahs = useQuranProgressStore(s => s.recentSurahs);
   const openReader = (surahNumber: number, ayahNumber = 1) => {
     navigation.navigate('SurahReader', { surahNumber, ayahNumber });
   };
@@ -121,7 +125,7 @@ export function SurahListScreen() {
     const inQueue = odQueue.includes(s.number) && !offlineReady;
     return (
       <Pressable
-        onPress={() => openReader(s.number, 1)}
+        onPress={() => openReader(s.number, reference?.ayah ?? recentSurahs.find(r => r.surahNumber === s.number)?.lastReadAyah ?? 1)}
         style={({ pressed }) => [
           styles.surahCard,
           pressed && styles.pressed,
@@ -146,7 +150,7 @@ export function SurahListScreen() {
             {bookmarked ? <Bookmark size={16} color={c.secondary} fill={c.secondary} /> : null}
           </View>
           <SazdaText variant="caption" color="onSurfaceVariant" style={styles.surahSub}>
-            {s.englishNameTranslation.toUpperCase()} • {s.numberOfAyahs} Verses
+            {reference ? `Ayah ${reference.ayah}` : [s.englishNameTranslation.toUpperCase(), `${s.numberOfAyahs} ayahs`].filter(Boolean).join(' • ')}
           </SazdaText>
         </View>
         <View style={styles.surahRight}>
@@ -181,9 +185,15 @@ export function SurahListScreen() {
         </View>
         <TextInput
           value={query}
-          onChangeText={setQuery}
-          placeholder="Search Surah, Juz..."
-          left={<Search size={18} color="rgba(0,53,39,0.35)" strokeWidth={2} />}
+          onChangeText={value => {
+            setQuery(value);
+            if (/^(?:para|juz)/i.test(value.trim())) setTab('juz');
+            else if (value.includes(':') && tab === 'juz') setTab('surah');
+          }}
+          returnKeyType="search"
+          onSubmitEditing={() => { if (reference && tab === 'surah') openReader(reference.surah,reference.ayah); }}
+          placeholder={tab === 'juz' ? 'Para number (1–30)' : 'Surah name, number or 2:255'}
+          left={<Search size={18} color={c.onSurfaceVariant} strokeWidth={2} />}
           containerStyle={styles.search}
         />
       </View>
@@ -192,13 +202,15 @@ export function SurahListScreen() {
         {(['surah', 'juz', 'bookmarks'] as const).map(t => (
           <Pressable
             key={t}
+            accessibilityRole="tab"
+            accessibilityState={{selected: tab === t}}
             onPress={() => setTab(t)}
             style={[styles.tab, tab === t && styles.tabOn]}>
             <SazdaText
               variant="caption"
-              color={tab === t ? 'onPrimary' : 'onSurfaceVariant'}
+              color={tab === t ? 'onPrimaryContainer' : 'onSurfaceVariant'}
               style={styles.tabText}>
-              {t === 'surah' ? 'Surah' : t === 'juz' ? 'Juz' : 'Bookmarks'}
+              {t === 'surah' ? 'Surah' : t === 'juz' ? 'Para (Juz)' : 'Bookmarks'}
             </SazdaText>
           </Pressable>
         ))}
@@ -206,17 +218,17 @@ export function SurahListScreen() {
 
       {tab === 'surah' && (
         <>
-          {isPending ? (
-            <ActivityIndicator style={styles.loader} color={c.primary} />
-          ) : isError ? (
+          {isError && (
             <Pressable onPress={() => refetch()} style={styles.errorBox}>
-              <SazdaText variant="bodyMedium" color="error" align="center">
-                Failed to load. Tap to retry.
+              <SazdaText variant="bodyMedium" color="onSurfaceVariant" align="center">
+                Catalog offline. Saved chapters are marked ✓. Tap to retry.
               </SazdaText>
             </Pressable>
-          ) : (
+          )}
             <FlatList
               data={filteredSurahs}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={emptyResults}
               keyExtractor={s => String(s.number)}
               renderItem={renderSurahRow}
               contentContainerStyle={styles.listContent}
@@ -243,38 +255,38 @@ export function SurahListScreen() {
                       <View style={[styles.offlineFill, { width: `${offlinePct}%` }]} />
                     </View>
                   </View>
-                ) : null
+                ) : undefined
               }
               ListFooterComponent={
-                lastRead ? (
+                lastRead && !query.trim() ? (
                   <View style={styles.resumeBanner}>
-                    <SazdaText variant="headlineMedium" color="onPrimary">
+                    <SazdaText variant="headlineMedium" color="onPrimaryContainer">
                       Continue Reading
                     </SazdaText>
-                    <SazdaText variant="bodyMedium" color="onPrimary" style={styles.resumeSub}>
+                    <SazdaText variant="bodyMedium" color="onPrimaryContainer" style={styles.resumeSub}>
                       You were reading{' '}
-                      {surahByNumber.get(lastRead.surahNumber)?.englishName ?? 'Surah'}{' '}, Verse{' '}
+                      {surahByNumber.get(lastRead.surahNumber)?.englishName ?? 'Surah'}, Ayah{' '}
                       {lastRead.ayahNumber}
                     </SazdaText>
                     <Pressable
                       onPress={() => openReader(lastRead.surahNumber, lastRead.ayahNumber)}
                       style={styles.resumeBtn}>
-                      <SazdaText variant="bodyMedium" color="primary" style={styles.resumeBtnText}>
+                      <SazdaText variant="bodyMedium" color="onSecondaryContainer" style={styles.resumeBtnText}>
                         Resume Now
                       </SazdaText>
                     </Pressable>
                   </View>
-                ) : null
+                ) : undefined
               }
             />
-          )}
         </>
       )}
 
       {tab === 'juz' && (
-        <ScrollView contentContainerStyle={styles.juzGrid} showsVerticalScrollIndicator={false}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.juzGrid} showsVerticalScrollIndicator={false}>
           <View style={styles.juzWrap}>
-            {JUZ_START.map(j => (
+            {!filteredJuz.length && emptyResults}
+            {filteredJuz.map(j => (
               <Pressable
                 key={j.juz}
                 onPress={() => openReader(j.surah, j.ayah)}
@@ -283,7 +295,7 @@ export function SurahListScreen() {
                   {j.juz}
                 </SazdaText>
                 <SazdaText variant="caption" color="onSurfaceVariant">
-                  Juz
+                  Para
                 </SazdaText>
               </Pressable>
             ))}
@@ -292,13 +304,13 @@ export function SurahListScreen() {
       )}
 
       {tab === 'bookmarks' && (
-        <ScrollView contentContainerStyle={styles.bookmarksContent}>
-          {bookmarks.length === 0 ? (
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.bookmarksContent}>
+          {filteredBookmarks.length === 0 && query.trim() ? emptyResults : bookmarks.length === 0 ? (
             <SazdaText variant="bodyMedium" color="onSurfaceVariant" align="center" style={styles.empty}>
-              No bookmarks yet. Open a surah and tap the bookmark icon on a verse.
+              No bookmarks yet. Tap the bookmark icon next to an ayah to save it here.
             </SazdaText>
           ) : (
-            bookmarks.map(b => {
+            filteredBookmarks.map(b => {
               const s = surahByNumber.get(b.surahNumber);
               return (
                 <Pressable
@@ -487,7 +499,7 @@ function createSurahListStyles(c: AppPalette, scheme: ResolvedScheme) {
   resumeSub: { marginTop: spacing.sm, marginBottom: spacing.lg, opacity: 0.95 },
   resumeBtn: {
     alignSelf: 'flex-start',
-    backgroundColor: c.secondary,
+    backgroundColor: c.secondaryContainer,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.full,

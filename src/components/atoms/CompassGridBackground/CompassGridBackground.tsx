@@ -23,7 +23,7 @@ export function CompassGridBackground({ dotOpacity = 0.55 }: Props) {
   const radialOpacity = 0.035;
 
   return (
-    <Svg width={w} height={h} style={[StyleSheet.absoluteFillObject, styles.svg]} pointerEvents="none">
+    <Svg width={w} height={h} style={[StyleSheet.absoluteFill, styles.svg]} pointerEvents="none">
       <Defs>
         <Pattern
           id={patternId}

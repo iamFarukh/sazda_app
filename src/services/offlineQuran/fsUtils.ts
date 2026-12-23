@@ -32,7 +32,7 @@ export async function sumDirectoryBytes(dir: string): Promise<number> {
   const items = await RNFS.readDir(dir);
   let total = 0;
   for (const it of items) {
-    total += await sumDirectoryBytes(it.path);
+    total += it.isDirectory() ? await sumDirectoryBytes(it.path) : Number(it.size ?? 0);
   }
   return total;
 }

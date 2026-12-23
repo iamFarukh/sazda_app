@@ -125,3 +125,18 @@ export function dayQuality(log: DayPrayerLog | undefined): DayQuality {
   if (prayed + missed > 0) return 'partial';
   return 'empty';
 }
+
+
+/** Longest consecutive Fajr run in the user's recorded prayer history. */
+export function longestFajrStreak(byDay: Record<string, DayPrayerLog>): number {
+  let longest = 0;
+  let run = 0;
+  let previous: string | null = null;
+  for (const date of Object.keys(byDay).sort()) {
+    if (byDay[date].Fajr !== 'prayed') continue;
+    run = previous && dayjs(previous).add(1, 'day').format('YYYY-MM-DD') === date ? run + 1 : 1;
+    longest = Math.max(longest, run);
+    previous = date;
+  }
+  return longest;
+}

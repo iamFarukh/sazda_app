@@ -53,7 +53,7 @@ interface AdhanSettingsState {
 export const useAdhanSettingsStore = create<AdhanSettingsState>()(
   persist(
     (set) => ({
-      masterEnabled: true,
+      masterEnabled: false,
       adhanDelayMinutes: 3,
       vibrationEnabled: true,
 

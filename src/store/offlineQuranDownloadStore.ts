@@ -16,7 +16,6 @@ import { getOfflineQuranRoot } from '../services/offlineQuran/paths';
 /** First-visit Quran tab auto-download queue (MMKV). */
 const OFFLINE_QURAN_BOOTSTRAP_MMKV_KEY = 'offline-quran-bootstrap-v2';
 const PRIORITY_BOOTSTRAP = [1, 36, 67, 112] as const;
-const PRIORITY_BOOTSTRAP_SET = new Set<number>(PRIORITY_BOOTSTRAP);
 
 export type OfflineDownloadJob = 'idle' | 'running' | 'paused' | 'completed' | 'error';
 
@@ -102,10 +101,10 @@ export const useOfflineQuranDownloadStore = create<State>()(
           prev.job === 'running' && prev.statusLine
             ? prev.statusLine
             : full
-              ? 'Full Quran is available offline.'
+              ? 'All 114 surahs saved for offline reading. Recitations stream online.'
               : done > 0
                 ? `${done} surahs saved. Add more from the list below.`
-                : 'Choose surahs to download — Arabic, English, and streaming audio URLs.';
+                : 'Save Arabic text and translation. Audio streams online.';
 
         set({
           storageBytes: bytes,
@@ -246,6 +245,15 @@ export const useOfflineQuranDownloadStore = create<State>()(
     },
   ),
 );
+
+// Tab visits share one initial scan. Downloads and removals update the store
+// directly, and the offline manager can still explicitly refresh its index.
+let initialIndex: Promise<void> | undefined;
+export function ensureOfflineQuranIndex(): void {
+  initialIndex ??= useOfflineQuranDownloadStore.getState().bootstrap().catch(() => {
+    initialIndex = undefined;
+  });
+}
 
 export function resetOfflineQuranBootstrapFlag(): void {
   mmkv.remove(OFFLINE_QURAN_BOOTSTRAP_MMKV_KEY);

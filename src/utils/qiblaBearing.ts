@@ -46,3 +46,13 @@ export function formatDistanceKm(km: number): string {
   if (km < 1) return `${Math.round(km * 1000)} m`;
   return `${Math.round(km).toLocaleString()} km`;
 }
+
+/** Signed shortest turn, including across north. */
+export function headingDelta(target: number, current: number): number {
+  return ((target - current + 540) % 360) - 180;
+}
+
+/** Release two degrees beyond the entry threshold to tolerate sensor jitter. */
+export function isQiblaAligned(delta: number | null, wasAligned: boolean, threshold = 2.5) {
+  return delta != null && Math.abs(delta) <= threshold + (wasAligned ? 2 : 0);
+}

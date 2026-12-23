@@ -3,6 +3,7 @@ import {
   Image,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -16,7 +17,6 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 import {
   Bookmark,
   ChevronRight,
-  Heart,
   Moon,
   Settings,
   Share2,
@@ -25,12 +25,20 @@ import {
   HardDriveDownload,
 } from 'lucide-react-native';
 import { TabLandingHeader } from '../../components/organisms/TabLandingHeader';
+import { ReplayOnboardingButton } from '../onboarding/ReplayOnboardingButton';
 import { fetchAllSurahs } from '../../services/quranApi';
 import type { MainTabParamList, ProfileStackParamList } from '../../navigation/types';
 import { useNavigateMainTab } from '../../navigation/useNavigateMainTab';
+import { AppAlert } from '../../components/organisms/AppAlert/AppAlert';
+import { useAuthStore } from '../../store/authStore';
+import { useTasbeehStore } from '../../store/tasbeehStore';
+import { usePrayerTrackerStore } from '../../store/prayerTrackerStore';
+import { longestFajrStreak } from '../../utils/prayerTrackerStats';
+import { pullAndMergePrayer } from '../../services/firebase/prayerTrackerCloudSync';
+import { pullAndMergeTasbeeh } from '../../services/firebase/tasbeehCloudSync';
 import { useProfileStore } from '../../store/profileStore';
 import { useQuranProgressStore } from '../../store/quranProgressStore';
-import { useOfflineQuranDownloadStore } from '../../store/offlineQuranDownloadStore';
+import { ensureOfflineQuranIndex, useOfflineQuranDownloadStore } from '../../store/offlineQuranDownloadStore';
 import { usePrayerStreak } from '../../hooks/usePrayerStreak';
 import { useThemePalette } from '../../theme/useThemePalette';
 import { radius } from '../../theme/radius';
@@ -49,15 +57,16 @@ export function ProfileScreen() {
   const displayName = useProfileStore(s => s.displayName);
   const photoURL = useProfileStore(s => s.photoURL);
   const tagline = useProfileStore(s => s.tagline);
-  const duasShared = useProfileStore(s => s.duasShared);
+  const uid = useAuthStore(s => s.firebaseUser?.uid);
   const featuredDua = useProfileStore(s => s.featuredDua);
-  const bumpDuasShared = useProfileStore(s => s.bumpDuasShared);
+  const tasbeehCycles = useTasbeehStore(s => s.cycles);
+  const prayerLog = usePrayerTrackerStore(s => s.byDay);
+  const bestFajr = useMemo(() => longestFajrStreak(prayerLog), [prayerLog]);
 
   const bookmarks = useQuranProgressStore(s => s.bookmarks);
   const recentSurahs = useQuranProgressStore(s => s.recentSurahs);
   const streak = usePrayerStreak();
 
-  const offlineBootstrap = useOfflineQuranDownloadStore(s => s.bootstrap);
   const offlineJob = useOfflineQuranDownloadStore(s => s.job);
   const offlineProgress = useOfflineQuranDownloadStore(s => s.progress01);
   const offlineStorage = useOfflineQuranDownloadStore(s => s.storageBytes);
@@ -65,8 +74,13 @@ export function ProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void offlineBootstrap();
-    }, [offlineBootstrap]),
+      const idle = requestIdleCallback(ensureOfflineQuranIndex, { timeout: 1200 });
+      if (uid) {
+        void pullAndMergePrayer(uid);
+        void pullAndMergeTasbeeh(uid);
+      }
+      return () => cancelIdleCallback(idle);
+    }, [uid]),
   );
 
   const { data: surahs } = useQuery({
@@ -82,7 +96,15 @@ export function ProfileScreen() {
   }, [surahs]);
 
   const topBookmark = bookmarks[0];
-  const surahsReadCount = useMemo(() => new Set(recentSurahs).size, [recentSurahs]);
+  const uniqueRecent = new Set(recentSurahs.map(entry => entry.surahNumber)).size;
+
+  const shareDua = async () => {
+    try {
+      await Share.share({ message: featuredDua });
+    } catch {
+      AppAlert.show('Could not share dua', 'Please try again.');
+    }
+  };
 
   const offlineSubtitle = useMemo(() => {
     if (offlineJob === 'running') {
@@ -101,7 +123,7 @@ export function ProfileScreen() {
     if (offlineQueueLen > 0) {
       return `${offlineQueueLen} in queue · pick surahs in Offline Sanctuary`;
     }
-    return 'Pick surahs to save offline (Arabic, English & audio)';
+    return 'Save Arabic and English text. Audio streams online.';
   }, [offlineJob, offlineProgress, offlineQueueLen, offlineStorage]);
 
   const openQuranReader = (surahNumber: number, ayahNumber: number) => {
@@ -152,11 +174,12 @@ export function ProfileScreen() {
                   borderColor: c.surface,
                 },
               ]}>
-              <Text style={[styles.badgeText, { color: c.onSecondaryContainer }]}>Gold Member</Text>
+              <Text style={[styles.badgeText, { color: c.onSecondaryContainer }]}>{uid ? 'Signed in' : 'Guest'}</Text>
             </View>
           </View>
           <Text style={[styles.name, { color: c.primary }]}>{displayName}</Text>
           <Text style={[styles.tagline, { color: c.onSurfaceVariant }]}>{tagline}</Text>
+          <ReplayOnboardingButton color={c.primary} />
         </View>
 
         {/* Stats */}
@@ -166,14 +189,14 @@ export function ProfileScreen() {
             <Text style={[styles.statLabel, { color: c.onSurfaceVariant }]}>Day Streak</Text>
           </View>
           <View style={[styles.statTile, { backgroundColor: c.primaryContainer }]}>
-            <Text style={[styles.statNum, { color: c.secondaryContainer }]}>{surahsReadCount}</Text>
-            <Text style={[styles.statLabelMuted, { color: c.onPrimary, opacity: 0.7 }]}>
-              Surahs Read
+            <Text style={[styles.statNum, { color: c.onPrimaryContainer }]}>{bookmarks.length}</Text>
+            <Text style={[styles.statLabel, { color: c.onPrimaryContainer }]}>
+              Bookmarks
             </Text>
           </View>
           <View style={[styles.statTile, { backgroundColor: c.surfaceContainerLow }]}>
-            <Text style={[styles.statNum, { color: c.primary }]}>{duasShared}</Text>
-            <Text style={[styles.statLabel, { color: c.onSurfaceVariant }]}>Duas Shared</Text>
+            <Text style={[styles.statNum, { color: c.primary }]}>{tasbeehCycles}</Text>
+            <Text style={[styles.statLabel, { color: c.onSurfaceVariant }]}>Tasbeeh cycles</Text>
           </View>
         </View>
 
@@ -280,7 +303,7 @@ export function ProfileScreen() {
         </Pressable>
 
         {/* Achievements */}
-        <Text style={[styles.sectionTitleSolo, { color: c.primary }]}>Achievements</Text>
+        <Text style={[styles.sectionTitleSolo, { color: c.primary }]}>Personal goals</Text>
         <View style={styles.achieveGrid}>
           <View style={[styles.achieveCard, { backgroundColor: c.surfaceContainerLow }]}>
             <View style={[styles.achieveIcon, { backgroundColor: c.surfaceContainerLowest }]}>
@@ -288,7 +311,7 @@ export function ProfileScreen() {
             </View>
             <Text style={[styles.achieveTitle, { color: c.onSurface }]}>Early Bird</Text>
             <Text style={[styles.achieveSub, { color: c.onSurfaceVariant }]}>
-              Prayed Fajr 30 days in a row
+              {bestFajr >= 30 ? 'Earned · 30 days of Fajr in a row' : `Best Fajr streak · ${bestFajr} of 30 days`}
             </Text>
           </View>
           <View style={[styles.achieveCard, { backgroundColor: c.surfaceContainerLow }]}>
@@ -297,16 +320,21 @@ export function ProfileScreen() {
             </View>
             <Text style={[styles.achieveTitle, { color: c.onSurface }]}>Quran Explorer</Text>
             <Text style={[styles.achieveSub, { color: c.onSurfaceVariant }]}>
-              Read from {Math.min(surahsReadCount, 5) || 'several'} different Surahs
+              {uniqueRecent >= 5 ? 'Earned · Opened 5 surahs' : `Opened ${uniqueRecent} of 5 surahs`}
             </Text>
           </View>
         </View>
 
         {/* My Duas */}
         <View style={styles.sectionHead}>
-          <Text style={[styles.sectionTitle, { color: c.primary }]}>My Duas</Text>
-          <Pressable onPress={bumpDuasShared}>
-            <Text style={[styles.sectionLink, { color: c.secondary }]}>Post New</Text>
+          <Text style={[styles.sectionTitle, { color: c.primary }]}>Featured dua</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Share featured dua"
+            onPress={shareDua}
+            style={styles.shareAction}>
+            <Share2 size={16} color={c.secondary} />
+            <Text style={[styles.sectionLink, { color: c.secondary }]}>Share</Text>
           </Pressable>
         </View>
         <View style={[styles.duaCard, { backgroundColor: c.surfaceContainerHighest }]}>
@@ -318,20 +346,6 @@ export function ProfileScreen() {
             ]}>
             {featuredDua}
           </Text>
-          <View style={styles.duaMeta}>
-            <View style={styles.duaMetaItem}>
-              <Heart size={14} color={c.onSurfaceVariant} />
-              <Text style={[styles.duaMetaText, { color: c.onSurfaceVariant }]}>
-                {12 + duasShared} Likes
-              </Text>
-            </View>
-            <View style={styles.duaMetaItem}>
-              <Share2 size={14} color={c.onSurfaceVariant} />
-              <Text style={[styles.duaMetaText, { color: c.onSurfaceVariant }]}>
-                {Math.max(1, duasShared)} Shares
-              </Text>
-            </View>
-          </View>
         </View>
 
         <View style={{ height: spacing.x3xl }} />
@@ -353,7 +367,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
   },
-  hero: { alignItems: 'center', marginBottom: spacing.xl },
+  hero: { alignItems: 'center', marginBottom: spacing.sm },
   avatarWrap: { marginBottom: spacing.md },
   avatar: {
     width: 128,
@@ -437,20 +451,10 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.2,
     textAlign: 'center',
-    opacity: 0.65,
-  },
-  statLabelMuted: {
-    fontFamily: fontFamilies.body,
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.2,
-    textAlign: 'center',
-    opacity: 0.55,
   },
   sectionHead: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: spacing.md,
   },
@@ -504,6 +508,7 @@ const styles = StyleSheet.create({
     opacity: 0.65,
   },
   achieveGrid: {
+    marginBottom: spacing.lg,
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.md,
@@ -536,11 +541,10 @@ const styles = StyleSheet.create({
   },
   achieveSub: {
     fontFamily: fontFamilies.body,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '500',
     textAlign: 'center',
-    opacity: 0.65,
-    lineHeight: 14,
+    lineHeight: 17,
   },
   duaCard: {
     borderRadius: radius.md,
@@ -566,19 +570,11 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     zIndex: 1,
   },
-  duaMeta: {
+  shareAction: {
+    minHeight: 44,
+    gap: spacing.xs,
     flexDirection: 'row',
-    gap: spacing.xl,
-    marginTop: spacing.lg,
-    zIndex: 1,
-  },
-  duaMetaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  duaMetaText: {
-    fontFamily: fontFamilies.body,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    opacity: 0.55,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

@@ -1,552 +1,666 @@
-import { useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
+  FlatList,
+  Keyboard,
   StyleSheet,
+  Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useQuery } from '@tanstack/react-query';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  useFocusEffect,
+  useNavigation,
+  useScrollToTop,
+  type NavigationProp,
+} from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import Animated, {
+  Easing,
+  FadeInDown,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
 import {
   ArrowRight,
   BookOpen,
+  BookOpenText,
   Bookmark,
+  ChevronRight,
   CloudDownload,
-  Lightbulb,
-  BookText,
-  Search,
+  RefreshCw,
 } from 'lucide-react-native';
-import { TabLandingHeader } from '../../components/organisms/TabLandingHeader';
-import { TextInput } from '../../components/atoms/TextInput/TextInput';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
-import { fetchAllSurahs, type QuranApiSurah } from '../../services/quranApi';
-import type { QuranStackParamList } from '../../navigation/types';
-import { useQuranProgressStore } from '../../store/quranProgressStore';
+import { MotionPressable } from '../../components/atoms/MotionPressable';
+import { FocusedStatusBar } from '../../components/atoms/FocusedStatusBar';
+import { juzForAyah } from '../../data/juzBoundaries';
+import type {
+  MainTabParamList,
+  QuranStackParamList,
+} from '../../navigation/types';
+import { useSurahCatalog } from '../../services/quran/catalog';
+import { useMushafReaderStore } from '../../store/mushafReaderStore';
 import {
+  ensureOfflineQuranIndex,
   scheduleOfflineQuranBootstrapIfNeeded,
   useOfflineQuranDownloadStore,
 } from '../../store/offlineQuranDownloadStore';
-import { useMushafReaderStore } from '../../store/mushafReaderStore';
-import { radius } from '../../theme/radius';
-import type { AppPalette } from '../../theme/useThemePalette';
-import type { ResolvedScheme } from '../../theme/useThemePalette';
+import { useQuranProgressStore } from '../../store/quranProgressStore';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
+import { motion } from '../../theme/motion';
 import { useThemePalette } from '../../theme/useThemePalette';
-import { spacing } from '../../theme/spacing';
-
-const POPULAR_NUMBERS = [1, 2, 18, 36] as const;
+import { useLibrarySection } from './useLibrarySection';
+import { sanctuary as ink, useHomeTheme } from '../home/homeTheme';
+import { phase } from '../onboarding/journeyMotion';
+import { ReadingWindow } from './components/ReadingWindow';
+import {
+  EmptySection,
+  LibraryRow,
+  LibraryTabs,
+} from './components/QuranLibraryRows';
+import { QuranSearch } from './components/QuranSearch';
+import { quranLibrary, type ReadingRow } from './quranLibrary';
 
 type Nav = NativeStackNavigationProp<QuranStackParamList, 'QuranHome'>;
+type Library = ReturnType<typeof quranLibrary>;
+type Entry = ReadingRow | 'empty';
+// Reuse the native shells for the first viewport when the section changes.
+// Rows have no local reading state. All content comes from the current item.
+const keyFor = (entry: Entry, index: number) =>
+  typeof entry === 'string' ? entry : index < 12 ? 'slot' + index : entry.key;
+const sky = '#082432';
+
+function enter(distance: number, duration: number, delay = 0) {
+  return FadeInDown.duration(duration)
+    .delay(delay)
+    .withInitialValues({ transform: [{ translateY: distance }] })
+    .easing(Easing.bezier(...motion.soft));
+}
+
+const DownloadStatus = memo(function DownloadStatusView() {
+  const navigation = useNavigation<Nav>();
+  const c = useHomeTheme();
+  const job = useOfflineQuranDownloadStore(s => s.job);
+  const percent = useOfflineQuranDownloadStore(s =>
+    Math.min(100, Math.max(0, Math.round(s.progress01 * 100))),
+  );
+  const done = useOfflineQuranDownloadStore(s => s.surahsCompleted);
+  if (done >= 114 || (job !== 'running' && job !== 'paused' && job !== 'error'))
+    return null;
+  const message =
+    job === 'error'
+      ? 'Check offline download'
+      : job === 'paused'
+      ? 'Offline download paused'
+      : 'Preparing offline reading';
+  return (
+    <MotionPressable
+      onPress={() =>
+        navigation
+          .getParent<NavigationProp<MainTabParamList>>()
+          ?.navigate('ProfileTab', { screen: 'OfflineQuran' })
+      }
+      style={[s.info, { backgroundColor: c.soft }]}
+    >
+      <CloudDownload color={c.accent} size={18} />
+      <Text style={[s.notice, { color: c.ink }]}>
+        {message} · {percent}%
+      </Text>
+      <ChevronRight size={16} color={c.accent} />
+    </MotionPressable>
+  );
+});
+
+const StartReading = memo(function StartReadingView({
+  library,
+  scroll,
+  open,
+}: {
+  library: Library;
+  scroll: SharedValue<number>;
+  open: (surah: number, ayah: number) => void;
+}) {
+  const { resume, surah, ayah } = library;
+  const { width, fontScale } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const narrow = width < 366 || fontScale > 1.14;
+  const artWidth = Math.min(212, Math.round(width * (narrow ? 0.44 : 0.49)));
+  const fade = useAnimatedStyle(() => ({
+    opacity: reduced ? 1 : 1 - phase(scroll.value, 46, 180),
+    pointerEvents:
+      !reduced && scroll.value > 145 ? ('none' as const) : ('auto' as const),
+    transform: [
+      {
+        translateY: reduced
+          ? 0
+          : Math.max(0, Math.min(16, scroll.value * 0.11)),
+      },
+    ],
+  }));
+  const label = resume ? 'Continue reading' : 'Start reading';
+  const detail = resume
+    ? `Ayah ${ayah} of ${surah.numberOfAyahs}  ·  Para ${juzForAyah(
+        surah.number,
+        ayah,
+      )}`
+    : `${surah.numberOfAyahs} ayahs  ·  Para 1`;
+  return (
+    <View style={s.sky}>
+      <View
+        style={[
+          s.scene,
+          {
+            minHeight: Math.max(220, (artWidth * 254) / 208 + 16),
+            paddingRight: artWidth + 2,
+          },
+        ]}
+      >
+        <ReadingWindow width={artWidth} scroll={scroll} />
+        <Animated.View style={fade}>
+          <Animated.View entering={reduced ? undefined : enter(10, 510, 28)}>
+            <View style={s.eyebrow}>
+              <Bookmark
+                size={15}
+                color={ink.accent}
+                fill={resume ? ink.accent : 'none'}
+                strokeWidth={1.7}
+              />
+              <Text style={s.kicker} maxFontSizeMultiplier={1.3}>
+                {resume ? 'Last Read' : 'Begin here'}
+              </Text>
+            </View>
+            <Text
+              style={[s.name, narrow && s.narrow]}
+              numberOfLines={2}
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.3}
+            >
+              {surah.englishName}
+            </Text>
+            <Text style={s.verse}>{detail}</Text>
+            <MotionPressable
+              accessibilityLabel={`${label}, ${surah.englishName}, ${detail}`}
+              style={s.action}
+              onPress={() => open(surah.number, ayah)}
+            >
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={s.actionText}
+                maxFontSizeMultiplier={1.3}
+              >
+                {resume ? 'Continue' : narrow ? 'Read' : 'Start reading'}
+              </Text>
+              <ArrowRight color={ink.paper} size={17} strokeWidth={2.2} />
+            </MotionPressable>
+          </Animated.View>
+        </Animated.View>
+      </View>
+    </View>
+  );
+});
+
+function Shortcuts({ library }: { library: Library }) {
+  const c = useHomeTheme();
+  const navigation = useNavigation<Nav>();
+  const page = useMushafReaderStore(s => s.lastReadPage);
+  const { surah, ayah } = library;
+  const narrow = useWindowDimensions().width < 385;
+  return (
+    <View style={[s.shortcuts, { borderColor: c.line }]}>
+      <MotionPressable
+        accessibilityLabel={`Mushaf, read page by page, page ${page}`}
+        style={s.shortcut}
+        onPress={() => navigation.navigate('MushafReader', {})}
+      >
+        <View style={[s.icon, { backgroundColor: c.soft }]}>
+          <BookOpen size={21} color={c.accent} strokeWidth={1.8} />
+        </View>
+        <View style={s.copy}>
+          <Text style={[s.shortTitle, { color: c.ink }]}>Mushaf</Text>
+          <Text style={[s.caption, { color: c.muted }]}>Page by Page</Text>
+        </View>
+        {!narrow && <ChevronRight size={16} color={c.muted} />}
+      </MotionPressable>
+      <View style={[s.divider, { backgroundColor: c.line }]} />
+      <MotionPressable
+        accessibilityLabel={`Tafseer, detailed explanation of ${surah.englishName}, ayah ${ayah}`}
+        style={s.shortcut}
+        onPress={() =>
+          navigation.navigate('Tafsir', {
+            surahNumber: surah.number,
+            ayahNumber: ayah,
+          })
+        }
+      >
+        <View style={[s.icon, { backgroundColor: c.ivory }]}>
+          <BookOpenText size={21} color={c.gold} strokeWidth={1.8} />
+        </View>
+        <View style={s.copy}>
+          <Text style={[s.shortTitle, { color: c.ink }]}>Tafseer</Text>
+          <Text style={[s.caption, { color: c.muted }]}>
+            Detailed Explanation
+          </Text>
+        </View>
+        {!narrow && <ChevronRight size={16} color={c.muted} />}
+      </MotionPressable>
+    </View>
+  );
+}
 
 export function QuranHomeScreen() {
-  const { colors: c, scheme } = useThemePalette();
-  const styles = useMemo(() => createQuranHomeStyles(c, scheme), [c, scheme]);
-
+  const c = useHomeTheme();
+  const { colors } = useThemePalette();
   const navigation = useNavigation<Nav>();
-  const [query, setQuery] = useState('');
-  const lastRead = useQuranProgressStore(s => s.lastRead);
-  const recentSurahs = useQuranProgressStore(s => s.recentSurahs);
-
-  const odBootstrap = useOfflineQuranDownloadStore(s => s.bootstrap);
-  const odJob = useOfflineQuranDownloadStore(s => s.job);
-  const odProgress = useOfflineQuranDownloadStore(s => s.progress01);
-  const odStatus = useOfflineQuranDownloadStore(s => s.statusLine);
-  const odCompleted = useOfflineQuranDownloadStore(s => s.surahsCompleted);
-  const mushafLastPage = useMushafReaderStore(s => s.lastReadPage);
-
+  const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
+  const [searching, setSearching] = useState(false);
+  const searchProgress = useSharedValue(0);
+  const [barHeight, setBarHeight] = useState(60);
+  const barStyle = useAnimatedStyle(() => ({
+    opacity: 1 - phase(searchProgress.value, 0, 0.55),
+    transform: [{ translateX: reduced ? 0 : -10 * searchProgress.value }],
+  }));
+  const list = useRef<FlatList<Entry>>(null);
+  const scroll = useSharedValue(0);
+  const [tabHeight, setTabHeight] = useState(54);
+  const headerEnd = useSharedValue(0);
+  const offset = useSharedValue(0);
+  const scrollTo = useCallback((y: number, animated: boolean) => {
+    list.current?.scrollToOffset({ offset: y, animated });
+  }, []);
+  const { active, displayed, select, cover } = useLibrarySection(
+    offset,
+    headerEnd,
+    scrollTo,
+    reduced,
+  );
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const [viewport, setViewport] = useState(0);
+  const { width, fontScale } = useWindowDimensions();
   useFocusEffect(
     useCallback(() => {
-      void odBootstrap();
-      scheduleOfflineQuranBootstrapIfNeeded();
-    }, [odBootstrap]),
+      const idle = requestIdleCallback(
+        () => {
+          ensureOfflineQuranIndex();
+          scheduleOfflineQuranBootstrapIfNeeded();
+        },
+        { timeout: 1200 },
+      );
+      return () => cancelIdleCallback(idle);
+    }, []),
+  );
+  const { data: catalog, isError, refetch } = useSurahCatalog();
+  const last = useQuranProgressStore(s => s.lastRead);
+  const recent = useQuranProgressStore(s => s.recentSurahs);
+  const saved = useQuranProgressStore(s => s.bookmarks);
+  const library = useMemo(
+    () => quranLibrary(catalog, last, recent, saved),
+    [catalog, last, recent, saved],
+  );
+  const data = useMemo<Entry[]>(() => {
+    const rows = library.rows[displayed];
+    return rows.length ? rows : ['empty'];
+  }, [displayed, library]);
+  const close = useCallback(() => {
+    Keyboard.dismiss();
+    setSearching(false);
+  }, []);
+  const open = useCallback(
+    (surahNumber: number, ayahNumber: number) => {
+      close();
+      navigation.navigate('SurahReader', { surahNumber, ayahNumber });
+    },
+    [close, navigation],
+  );
+  const openIndex = useCallback(() => {
+    close();
+    navigation.navigate('SurahList', { initialTab: 'surah' });
+  }, [close, navigation]);
+  const toTop = useCallback(() => scrollTo(0, !reduced), [scrollTo, reduced]);
+  const scrollTarget = useMemo(
+    () => ({ current: { scrollToTop: toTop } }),
+    [toTop],
+  );
+  useScrollToTop(scrollTarget);
+  const onScroll = useAnimatedScrollHandler(e => {
+    // Only the first screenful affects the illustrated header. Once it
+    // has gone, don't keep updating its worklets on every list frame.
+    const y = e.contentOffset.y;
+    offset.value = Math.min(y, headerEnd.value + 1);
+    scroll.value = Math.min(260, y);
+  });
+  const title = useAnimatedStyle(() => {
+    if (reduced) return {};
+    const t = phase(scroll.value, 0, 175);
+    return { transform: [{ scale: 1 - 0.17 * t }] };
+  });
+  const quickReturn = useAnimatedStyle(() => {
+    const t = reduced
+      ? Number(scroll.value >= 190)
+      : phase(scroll.value, 134, 214);
+    return {
+      opacity: t,
+      pointerEvents: t > 0.92 ? ('auto' as const) : ('none' as const),
+      transform: [{ translateY: reduced ? 0 : 8 * (1 - t) }],
+    };
+  });
+  // Keep one selector above both datasets. A native sticky cell can disappear
+  // for a frame when a long list jumps to the first row of a shorter one.
+  const railPosition = useAnimatedStyle(() => ({
+    opacity: headerEnd.value > 0 ? 1 : 0,
+    transform: [{ translateY: Math.max(0, headerEnd.value - offset.value) }],
+  }));
+  const dissolve = useAnimatedStyle(() => ({
+    opacity: cover.value,
+    transform: [
+      {
+        translateY:
+          cover.value === 0
+            ? 0
+            : tabHeight + Math.max(0, headerEnd.value - offset.value),
+      },
+    ],
+  }));
+  const render = useCallback(
+    ({ item }: { item: Entry }) => {
+      if (item === 'empty')
+        return (
+          <EmptySection active={displayed} reset={() => select('Surahs')} />
+        );
+      return <LibraryRow item={item} open={open} />;
+    },
+    [select, displayed, open],
   );
 
-  const { data: surahs, isPending, isError, refetch } = useQuery({
-    queryKey: ['quran', 'surahs'],
-    queryFn: fetchAllSurahs,
-    staleTime: 1000 * 60 * 60 * 24,
-  });
-
-  const surahByNumber = useMemo(() => {
-    const m = new Map<number, QuranApiSurah>();
-    surahs?.forEach(s => m.set(s.number, s));
-    return m;
-  }, [surahs]);
-
-  const filteredPopular = useMemo(() => {
-    if (!surahs) return [];
-    const q = query.trim().toLowerCase();
-    const list = POPULAR_NUMBERS.map(n => surahByNumber.get(n)).filter(Boolean) as QuranApiSurah[];
-    if (!q) return list;
-    return list.filter(
-      s =>
-        s.englishName.toLowerCase().includes(q) ||
-        s.englishNameTranslation.toLowerCase().includes(q) ||
-        String(s.number).includes(q) ||
-        s.name.includes(q),
-    );
-  }, [surahs, surahByNumber, query]);
-
-  const openReader = (surahNumber: number, ayahNumber?: number) => {
-    navigation.navigate('SurahReader', { surahNumber, ayahNumber });
-  };
-
-  const openList = () => {
-    navigation.navigate('SurahList', { initialQuery: query.trim() || undefined });
-  };
-
-  const lastReadMeta = lastRead ? surahByNumber.get(lastRead.surahNumber) : undefined;
-
-  const showOfflinePrep =
-    (odJob === 'running' || odJob === 'paused') && odCompleted < 114 && odProgress < 0.999;
-  const offlinePct = Math.round(Math.min(100, Math.max(0, odProgress * 100)));
-
+  const libraryHeader = useMemo(
+    () => (
+      <View style={{ paddingBottom: tabHeight }}>
+        <View
+          onLayout={e => {
+            headerEnd.value = e.nativeEvent.layout.height;
+            setHeaderHeight(e.nativeEvent.layout.height);
+          }}
+        >
+          <StartReading library={library} scroll={scroll} open={open} />
+          <View style={s.seam}>
+            <View style={[s.paper, { backgroundColor: c.paper }]}>
+              <Shortcuts library={library} />
+              <DownloadStatus />
+              {isError && (
+                <MotionPressable
+                  onPress={() => refetch()}
+                  style={[s.info, { backgroundColor: c.soft }]}
+                >
+                  <RefreshCw size={16} color={c.accent} />
+                  <Text style={[s.notice, { color: c.ink }]}>
+                    Catalog offline. Tap to retry.
+                  </Text>
+                </MotionPressable>
+              )}
+            </View>
+          </View>
+        </View>
+      </View>
+    ),
+    [tabHeight, headerEnd, library, scroll, open, c, isError, refetch],
+  );
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled">
-        <TabLandingHeader denseBottom />
-
-        <View style={styles.searchWrap}>
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search Surah, Juz, or Ayah..."
-            returnKeyType="search"
-            onSubmitEditing={openList}
-            density="compact"
-            left={<Search size={20} color={c.outline} strokeWidth={2} />}
+    <View
+      style={[
+        s.root,
+        {
+          backgroundColor: c.paper,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
+    >
+      <FocusedStatusBar barStyle="light-content" />
+      <View
+        style={s.root}
+        pointerEvents={searching ? 'none' : 'auto'}
+        importantForAccessibility={searching ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={searching}
+      >
+        <View style={[s.top, { paddingTop: insets.top + 4 }]}>
+          <Animated.View
+            style={[s.topRow, barStyle]}
+            onLayout={e => setBarHeight(e.nativeEvent.layout.height)}
+          >
+            <MotionPressable
+              accessibilityLabel="Quran, back to top"
+              onPress={toTop}
+            >
+              <Animated.Text
+                style={[s.title, title]}
+                maxFontSizeMultiplier={1.3}
+              >
+                Quran
+              </Animated.Text>
+            </MotionPressable>
+            {library.resume && width > 375 && fontScale <= 1.15 && (
+              <Animated.View style={[s.returnWrap, quickReturn]}>
+                <MotionPressable
+                  accessibilityLabel={`Continue ${library.surah.englishName}, ayah ${library.ayah}`}
+                  style={s.returnLink}
+                  onPress={() => open(library.surah.number, library.ayah)}
+                >
+                  <Bookmark color={ink.accent} fill={ink.accent} size={13} />
+                  <Text style={s.kicker}>
+                    {library.surah.number}:{library.ayah}
+                  </Text>
+                </MotionPressable>
+              </Animated.View>
+            )}
+          </Animated.View>
+        </View>
+        <View style={s.root}>
+          <Animated.FlatList<Entry>
+            ref={list}
+            pointerEvents={active === displayed ? 'auto' : 'none'}
+            data={data}
+            keyExtractor={keyFor}
+            renderItem={render}
+            showsVerticalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={onScroll}
+            removeClippedSubviews={false}
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={5}
+            updateCellsBatchingPeriod={24}
+            onLayout={e => setViewport(e.nativeEvent.layout.height)}
+            contentContainerStyle={[
+              s.content,
+              { minHeight: viewport + headerHeight },
+            ]}
+            ListHeaderComponent={libraryHeader}
+          />
+          <Animated.View style={[s.pinned, railPosition]}>
+            <LibraryTabs
+              active={active}
+              select={select}
+              measure={setTabHeight}
+            />
+          </Animated.View>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: c.paper },
+              dissolve,
+            ]}
           />
         </View>
-
-        {showOfflinePrep ? (
-          <View style={styles.offlineBanner} accessibilityRole="progressbar">
-            <View style={styles.offlineBannerTop}>
-              <CloudDownload size={20} color={c.primary} strokeWidth={2} />
-              <SazdaText variant="bodyMedium" color="primary" style={styles.offlineBannerText}>
-                Preparing Quran for offline use… {offlinePct}%
-              </SazdaText>
-            </View>
-            {odStatus ? (
-              <SazdaText variant="caption" color="onSurfaceVariant" numberOfLines={1}>
-                {odStatus}
-              </SazdaText>
-            ) : null}
-            <View style={styles.offlineTrack}>
-              <View style={[styles.offlineFill, { width: `${offlinePct}%` }]} />
-            </View>
-          </View>
-        ) : null}
-
-        {isPending ? (
-          <ActivityIndicator style={styles.loader} color={c.primary} />
-        ) : isError ? (
-          <Pressable onPress={() => refetch()} style={styles.errorBox}>
-            <SazdaText variant="bodyMedium" color="error" align="center">
-              Couldn&apos;t load Quran catalog. Tap to retry.
-            </SazdaText>
-          </Pressable>
-        ) : null}
-
-        {/* Last read */}
-        <View style={styles.heroWrap}>
-          <View style={styles.heroGlow} pointerEvents="none" />
-          <View style={styles.heroCard}>
-            <View style={styles.heroKicker}>
-              <Bookmark size={18} color={c.secondaryContainer} />
-              <SazdaText variant="label" color="onPrimary" style={styles.heroKickerText}>
-                Last Read
-              </SazdaText>
-            </View>
-            <SazdaText variant="headlineLarge" color="onPrimary" style={styles.heroTitle}>
-              {lastReadMeta?.englishName ?? 'Start reading'}
-            </SazdaText>
-            <SazdaText variant="bodyMedium" color="onPrimary" style={styles.heroSub}>
-              {lastRead
-                ? `Ayah ${lastRead.ayahNumber} • Juz ${juzHint(lastRead.surahNumber, lastRead.ayahNumber)}`
-                : 'Open any surah — we’ll remember where you pause.'}
-            </SazdaText>
-            <Pressable
-              onPress={() =>
-                openReader(lastRead?.surahNumber ?? 1, lastRead?.ayahNumber ?? 1)
-              }
-              style={({ pressed }) => [styles.cta, pressed && styles.pressed]}>
-              <SazdaText variant="bodyMedium" color="onSecondaryContainer" style={styles.ctaText}>
-                {lastRead ? 'Continue reading' : 'Open Quran'}
-              </SazdaText>
-              <ArrowRight size={20} color={c.onSecondaryContainer} strokeWidth={2.5} />
-            </Pressable>
-          </View>
-        </View>
-
-        {/* Recently opened */}
-        <View style={styles.block}>
-          <View style={styles.blockHead}>
-            <SazdaText variant="headlineMedium" color="primary">
-              Recently Opened
-            </SazdaText>
-            <Pressable onPress={openList}>
-              <SazdaText variant="bodyMedium" color="secondary" style={styles.link}>
-                View History
-              </SazdaText>
-            </Pressable>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
-            {recentSurahs.map(entry => {
-              const num = entry.surahNumber;
-              const s = surahByNumber.get(num);
-              if (!s) return null;
-              const progress =
-                lastRead?.surahNumber === num ? Math.min(1, lastRead.ayahNumber / s.numberOfAyahs) : 0.35;
-              return (
-                <Pressable
-                  key={num}
-                  onPress={() => openReader(num, 1)}
-                  style={({ pressed }) => [styles.recentCard, pressed && styles.pressed]}>
-                  <View style={styles.recentNum}>
-                    <SazdaText variant="caption" color="primary" style={styles.recentNumText}>
-                      {String(s.number).padStart(3, '0')}
-                    </SazdaText>
-                  </View>
-                  <SazdaText variant="titleSm" color="onSurface" numberOfLines={1}>
-                    {s.englishName}
-                  </SazdaText>
-                  <SazdaText variant="caption" color="onSurfaceVariant" style={styles.recentVerses}>
-                    {s.numberOfAyahs} Verses
-                  </SazdaText>
-                  <View style={styles.progressTrack}>
-                    <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
-                  </View>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {/* Popular */}
-        <View style={styles.block}>
-          <SazdaText variant="headlineMedium" color="primary" style={styles.popularTitle}>
-            Popular Surahs
-          </SazdaText>
-          <View style={styles.popularList}>
-            {filteredPopular.map(s => (
-              <Pressable
-                key={s.number}
-                onPress={() => openReader(s.number, 1)}
-                style={({ pressed }) => [styles.popularRow, pressed && styles.pressed]}>
-                <View style={styles.popularLeft}>
-                  <View style={styles.geoWrap}>
-                    <SazdaText variant="caption" color="outlineVariant" style={styles.geoGhost}>
-                      ◎
-                    </SazdaText>
-                    <SazdaText variant="caption" color="primary" style={styles.geoNum}>
-                      {s.number}
-                    </SazdaText>
-                  </View>
-                  <View style={styles.popularText}>
-                    <SazdaText variant="titleSm" color="onSurface">
-                      {s.englishName}
-                    </SazdaText>
-                    <SazdaText variant="caption" color="onSurfaceVariant" style={styles.popularSub}>
-                      {s.englishNameTranslation.toUpperCase()} • {s.numberOfAyahs} Verses
-                    </SazdaText>
-                  </View>
-                </View>
-                <SazdaText variant="headlineMedium" color="primary" style={styles.arSide} rtl numberOfLines={1}>
-                  {shortArabicTitle(s.name)}
-                </SazdaText>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        <Pressable onPress={openList} style={styles.viewAll}>
-          <SazdaText variant="titleSm" color="secondary">
-            View all 114 surahs
-          </SazdaText>
-        </Pressable>
-
-        <Pressable
-          onPress={() => navigation.navigate('MushafReader', {})}
-          style={({ pressed }) => [styles.mushafHero, pressed && styles.pressed]}>
-          <View style={styles.mushafHeroGlow} pointerEvents="none" />
-          <View style={styles.mushafHeroRow}>
-            <View style={styles.mushafIconWrap}>
-              <BookText size={26} color={c.onPrimaryContainer} strokeWidth={2.2} />
-            </View>
-            <View style={styles.mushafHeroText}>
-              <SazdaText variant="titleSm" color="onPrimaryContainer" style={styles.mushafHeroTitle}>
-                Mushaf Mode
-              </SazdaText>
-              <SazdaText variant="caption" color="onPrimaryContainer" style={styles.mushafHeroSub}>
-                Page-by-page reading · 604 pages
-                {mushafLastPage ? ` · Last page ${mushafLastPage}` : ''}
-              </SazdaText>
-            </View>
-            <ArrowRight size={22} color={c.secondary} strokeWidth={2.5} />
-          </View>
-        </Pressable>
-
-        {/* Bento */}
-        <View style={styles.bentoRow}>
-          <Pressable
-            onPress={() => navigation.navigate('SurahList', { initialTab: 'juz' })}
-            style={({ pressed }) => [styles.bentoGold, pressed && styles.pressed]}>
-            <BookOpen size={32} color={c.secondary} strokeWidth={2} />
-            <View>
-              <SazdaText variant="headlineMedium" color="onSurface">
-                Juz
-              </SazdaText>
-              <SazdaText variant="caption" color="onSurfaceVariant">
-                30 Sections
-              </SazdaText>
-            </View>
-          </Pressable>
-          <Pressable
-            onPress={() =>
-              navigation.navigate('Tafsir', {
-                surahNumber: lastRead?.surahNumber ?? 1,
-                ayahNumber: lastRead?.ayahNumber ?? 1,
-              })
-            }
-            style={({ pressed }) => [styles.bentoNeutral, pressed && styles.pressed]}>
-            <Lightbulb size={32} color={c.primary} strokeWidth={2} />
-            <View>
-              <SazdaText variant="headlineMedium" color="onSurface">
-                Tafsir
-              </SazdaText>
-              <SazdaText variant="caption" color="onSurfaceVariant">
-                Explanations
-              </SazdaText>
-            </View>
-          </Pressable>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      </View>
+      <View
+        pointerEvents="none"
+        style={[
+          s.dockFade,
+          {
+            backgroundImage: `linear-gradient(to bottom, ${c.paper}00, ${colors.surface})`,
+          },
+        ]}
+      />
+      <QuranSearch
+        active={searching}
+        setActive={setSearching}
+        progress={searchProgress}
+        headerHeight={insets.top + 4 + barHeight}
+        inset={insets.top}
+        search={library.search}
+        open={open}
+        openIndex={openIndex}
+      />
+    </View>
   );
 }
 
-/** Rough juz label for hero (full accuracy needs ayah→juz map). */
-function juzHint(surah: number, ayah: number): number {
-  if (surah < 2) return 1;
-  if (surah < 18) return Math.min(15, 2 + Math.floor(surah / 3));
-  if (surah === 18) return ayah < 75 ? 15 : 16;
-  return Math.min(30, 16 + Math.floor(surah / 8));
-}
-
-function shortArabicTitle(fullName: string) {
-  const parts = fullName.trim().split(/\s+/);
-  return parts.length > 1 ? parts[parts.length - 1] : fullName;
-}
-
-function createQuranHomeStyles(c: AppPalette, scheme: ResolvedScheme) {
-  const heroFill = scheme === 'dark' ? c.primaryContainer : c.primary;
-  const heroOn = scheme === 'dark' ? c.onPrimaryContainer : c.onPrimary;
-  const bentoGoldBg = scheme === 'dark' ? 'rgba(212,175,55,0.2)' : 'rgba(254, 214, 91, 0.35)';
-  const bentoGoldBorder = scheme === 'dark' ? 'rgba(212,175,55,0.32)' : 'rgba(254, 214, 91, 0.45)';
-  const recentBorder = scheme === 'dark' ? 'rgba(142,207,178,0.2)' : 'rgba(191, 201, 195, 0.35)';
-
-  return StyleSheet.create({
-  safe: { flex: 1, backgroundColor: c.surface },
-  scroll: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.x3xl + spacing.xl,
-    gap: spacing.lg,
-  },
-  searchWrap: {
-    marginTop: -spacing.xxs,
-  },
-  offlineBanner: {
-    backgroundColor: scheme === 'dark' ? 'rgba(142,207,178,0.12)' : 'rgba(142, 207, 178, 0.28)',
-    borderRadius: radius.md + 6,
-    padding: spacing.md,
-    gap: spacing.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(0,53,39,0.12)',
-  },
-  offlineBannerTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  offlineBannerText: { flex: 1, fontWeight: '600' },
-  offlineTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(0,53,39,0.12)',
-    overflow: 'hidden',
-  },
-  offlineFill: {
-    height: '100%',
-    borderRadius: 2,
-    backgroundColor: c.primary,
-  },
-  loader: { marginVertical: spacing.lg },
-  errorBox: { padding: spacing.lg },
-  heroWrap: { position: 'relative' },
-  heroGlow: {
-    position: 'absolute',
-    left: -2,
-    right: -2,
-    top: 6,
-    bottom: -6,
-    backgroundColor: c.secondaryContainer,
-    opacity: 0.14,
-    borderRadius: radius.xl,
-  },
-  heroCard: {
-    backgroundColor: heroFill,
-    borderRadius: radius.xl,
-    padding: spacing.xl,
-    overflow: 'hidden',
-    shadowColor: 'rgba(0, 53, 39, 0.35)',
-    shadowOpacity: 1,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 12,
-  },
-  heroKicker: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
-  heroKickerText: { opacity: 0.9, letterSpacing: 2 },
-  heroTitle: { color: heroOn, marginBottom: 4 },
-  heroSub: { color: heroOn, opacity: 0.88, marginBottom: spacing.lg },
-  cta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: spacing.sm,
-    backgroundColor: c.secondaryContainer,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.full,
-    shadowColor: 'rgba(0,0,0,0.15)',
-    shadowOpacity: 1,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
-  },
-  ctaText: { fontWeight: '700' },
-  pressed: { opacity: 0.9 },
-  block: { gap: spacing.md },
-  blockHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
-  link: { fontWeight: '600' },
-  hScroll: { gap: spacing.md, paddingVertical: 4 },
-  recentCard: {
-    width: 160,
-    backgroundColor: c.surfaceContainerLowest,
-    borderRadius: radius.md + 8,
-    padding: spacing.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: recentBorder,
-    shadowColor: 'rgba(6, 78, 59, 0.06)',
-    shadowOpacity: 1,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 3,
-  },
-  recentNum: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.sm + 4,
-    backgroundColor: c.surfaceContainerLow,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.md,
-  },
-  recentNumText: { fontWeight: '800' },
-  recentVerses: { marginTop: 4, marginBottom: spacing.sm, fontSize: 11 },
-  progressTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: c.surfaceContainer,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: c.primary,
-    borderRadius: 2,
-  },
-  popularTitle: { marginBottom: spacing.sm },
-  popularList: { gap: spacing.md },
-  popularRow: {
+const s = StyleSheet.create({
+  root: { flex: 1 },
+  pinned: { position: 'absolute', left: 0, right: 0, top: 0 },
+  top: { backgroundColor: sky },
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: spacing.md,
-    backgroundColor: c.surfaceContainerLow,
-    borderRadius: radius.md + 8,
-    gap: spacing.md,
-  },
-  popularLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, flex: 1, minWidth: 0 },
-  geoWrap: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  geoGhost: { position: 'absolute', opacity: 0.25, fontSize: 36 },
-  geoNum: { fontWeight: '800', zIndex: 1 },
-  popularText: { flex: 1, minWidth: 0 },
-  popularSub: { fontSize: 11, letterSpacing: 0.5, marginTop: 2 },
-  arSide: { fontSize: 22, maxWidth: '38%' },
-  bentoRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
-  bentoGold: {
-    flex: 1,
-    aspectRatio: 1,
-    maxHeight: 180,
-    borderRadius: radius.xl,
-    backgroundColor: bentoGoldBg,
-    borderWidth: 1,
-    borderColor: bentoGoldBorder,
-    padding: spacing.lg,
-    justifyContent: 'space-between',
-  },
-  bentoNeutral: {
-    flex: 1,
-    aspectRatio: 1,
-    maxHeight: 180,
-    borderRadius: radius.xl,
-    backgroundColor: c.surfaceContainerHighest,
-    padding: spacing.lg,
-    justifyContent: 'space-between',
-  },
-  viewAll: {
+    maxWidth: 660,
     alignSelf: 'center',
-    paddingVertical: spacing.xs,
+    width: '100%',
+    paddingHorizontal: 20,
+    minHeight: 60,
   },
-  mushafHero: {
-    borderRadius: radius.xl,
-    overflow: 'hidden',
-    backgroundColor: c.primaryContainer,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: scheme === 'dark' ? 'rgba(11,81,63,0.5)' : 'rgba(6,78,59,0.2)',
-    shadowColor: 'rgba(6, 78, 59, 0.2)',
-    shadowOpacity: 1,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 6,
+  title: {
+    ...getFontConfig(fontFamilies.arabic, '700'),
+    fontSize: 34,
+    color: ink.ink,
+    includeFontPadding: false,
+    transformOrigin: 'left center',
+    minHeight: 44,
   },
-  mushafHeroGlow: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: c.secondary,
-    opacity: 0.08,
-  },
-  mushafHeroRow: {
+  returnWrap: { flex: 1, paddingLeft: 6, alignItems: 'flex-start' },
+  returnLink: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 7,
   },
-  mushafIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md + 4,
-    backgroundColor: 'rgba(0,0,0,0.15)',
+  sky: {
+    backgroundColor: ink.paper,
+    backgroundImage:
+      'linear-gradient(to bottom, #082432, #0A343A 52%, #052629 84%)',
+  },
+  scene: {
+    maxWidth: 660,
+    width: '100%',
+    alignSelf: 'center',
+    paddingLeft: 20,
+    justifyContent: 'center',
+    paddingTop: 18,
+    paddingBottom: 29,
+    overflow: 'hidden',
+  },
+  eyebrow: {
+    flexDirection: 'row',
+    gap: 6,
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  kicker: {
+    ...getFontConfig(fontFamilies.body, '600'),
+    fontSize: 14,
+    color: ink.accent,
+  },
+  name: {
+    ...getFontConfig(fontFamilies.arabic, '700'),
+    fontSize: 36,
+    includeFontPadding: false,
+    color: ink.ink,
+    letterSpacing: -0.6,
+    lineHeight: 44,
+  },
+  narrow: { fontSize: 30, lineHeight: 38 },
+  verse: {
+    ...getFontConfig(fontFamilies.body, '500'),
+    fontSize: 13,
+    lineHeight: 20,
+    color: '#D2E4DC',
+    marginTop: 3,
+  },
+  action: {
+    marginTop: 20,
+    minHeight: 46,
+    alignSelf: 'flex-start',
+    borderRadius: 25,
+    backgroundColor: ink.accent,
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+  },
+  actionText: {
+    ...getFontConfig(fontFamilies.body, '700'),
+    fontSize: 14,
+    flexShrink: 1,
+    color: ink.paper,
+  },
+  seam: { backgroundColor: ink.paper, marginTop: -1 },
+  paper: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+  },
+  shortcuts: {
+    flexDirection: 'row',
+    paddingTop: 8,
+    paddingBottom: 5,
+    alignItems: 'center',
+    alignSelf: 'center',
+    maxWidth: 620,
+    width: '100%',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  shortcut: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 76,
+    paddingVertical: 10,
+  },
+  icon: {
+    height: 42,
+    width: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  mushafHeroText: { flex: 1, minWidth: 0 },
-  mushafHeroTitle: { fontWeight: '800', letterSpacing: 0.2 },
-  mushafHeroSub: { marginTop: 4, opacity: 0.92, lineHeight: 18 },
+  copy: { flex: 1, gap: 3 },
+  shortTitle: {
+    ...getFontConfig(fontFamilies.headline, '800'),
+    fontSize: 16,
+    color: ink.ink,
+  },
+  caption: { ...getFontConfig(fontFamilies.body, '500'), fontSize: 12 },
+  divider: { width: 1, height: 34, marginHorizontal: 15 },
+  info: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    minHeight: 46,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    marginTop: 8,
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 620,
+  },
+  notice: { ...getFontConfig(fontFamilies.body, '600'), fontSize: 13, flex: 1 },
+  dockFade: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 28 },
+  content: { paddingBottom: 86 },
 });
-}
-

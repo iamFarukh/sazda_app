@@ -1,6 +1,6 @@
 module.exports = {
   presets: ['module:@react-native/babel-preset'],
-  // Reanimated 4 bundles worklets; keep this plugin last (required).
+  // The Worklets plugin must run last.
   plugins: [
     ['module:react-native-dotenv', {
       moduleName: '@env',
@@ -9,6 +9,6 @@ module.exports = {
       allowUndefined: true,
       verbose: false,
     }],
-    'react-native-reanimated/plugin',
+    'react-native-worklets/plugin',
   ],
 };

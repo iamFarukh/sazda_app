@@ -43,8 +43,8 @@ import { useAuthStore } from '../../store/authStore';
 import {
   pullAndMergeTasbeeh,
   setTasbeehSyncUser,
-} from '../../services/tasbeehCloudSync';
-import { useFocusEffect } from '@react-navigation/native';
+} from '../../services/firebase/tasbeehCloudSync';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 
 const GOAL_MODES_ROW: { mode: TasbeehGoalMode; label: string }[] = [
   { mode: 'traditional33', label: '33' },
@@ -150,7 +150,8 @@ export function TasbeehScreen() {
   }, [applyCustomGoal, customDraft]);
 
   /** Cream droplets on the green orb (reference). */
-  const orbIconColor = scheme === 'dark' ? 'rgba(251,251,226,0.94)' : c.surface;
+  const focused = useIsFocused();
+  const orbIconColor = c.onPrimary;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -212,6 +213,7 @@ export function TasbeehScreen() {
             <TasbeehTapOrb
               primary={c.primary}
               primaryContainer={c.primaryContainer}
+              active={focused}
               iconColor={orbIconColor}
               tapTick={tapTick}
               onPress={onOrbPress}
@@ -243,7 +245,7 @@ export function TasbeehScreen() {
                 >
                   <SazdaText
                     variant="label"
-                    color="onPrimary"
+                    color="onPrimaryContainer"
                     style={[
                       styles.goalSegmentText,
                       active && styles.goalSegmentTextActive,
@@ -564,7 +566,7 @@ function createTasbeehStyles(c: AppPalette, scheme: ResolvedScheme) {
     },
     goalSegmentActive: {
       backgroundColor:
-        scheme === 'dark' ? 'rgba(255,255,255,0.18)' : 'rgba(251,251,226,0.32)',
+        scheme === 'dark' ? c.primary : c.onPrimaryContainer,
     },
     goalSegmentPressed: {
       opacity: 0.88,
@@ -573,9 +575,10 @@ function createTasbeehStyles(c: AppPalette, scheme: ResolvedScheme) {
       fontWeight: '800',
       fontSize: 12,
       letterSpacing: 0.4,
-      opacity: 0.75,
+      opacity: 0.92,
     },
     goalSegmentTextActive: {
+      color: scheme === 'dark' ? c.onPrimary : c.primaryContainer,
       opacity: 1,
       fontSize: 13,
     },

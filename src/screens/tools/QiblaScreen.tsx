@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
@@ -28,7 +29,7 @@ import {
   RefreshCw,
 } from 'lucide-react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import { CompassGridBackground } from '../../components/atoms/CompassGridBackground/CompassGridBackground';
 import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
 import { TabLandingHeader } from '../../components/organisms/TabLandingHeader';
@@ -51,6 +52,8 @@ import {
   bearingToKaaba,
   formatDistanceKm,
   haversineKm,
+  headingDelta,
+  isQiblaAligned,
 } from '../../utils/qiblaBearing';
 
 const OUTER = 300;
@@ -74,8 +77,10 @@ type QiblaStyles = ReturnType<typeof createQiblaStyles>;
 function PulseDot({ s }: { s: QiblaStyles }) {
   const ring = useSharedValue(1);
   const ringOp = useSharedValue(0.45);
+  const focused = useIsFocused();
 
   useEffect(() => {
+    if (!focused) return;
     ring.value = withRepeat(
       withSequence(
         withTiming(1.55, { duration: 1100, easing: Easing.out(Easing.cubic) }),
@@ -90,7 +95,11 @@ function PulseDot({ s }: { s: QiblaStyles }) {
       ),
       -1,
     );
-  }, [ring, ringOp]);
+    return () => {
+      cancelAnimation(ring);
+      cancelAnimation(ringOp);
+    };
+  }, [focused, ring, ringOp]);
 
   const ringStyle = useAnimatedStyle(() => ({
     transform: [{ scale: ring.value }],
@@ -118,7 +127,10 @@ export function QiblaScreen() {
 
   const {
     coords,
-    permissionDenied,
+    locationStatus,
+    locationAction,
+    locationCityLabel,
+    locating,
     locationError,
     requestLocation,
     prayerLoading,
@@ -126,6 +138,7 @@ export function QiblaScreen() {
     refetchPrayers,
     hero,
     todayTimings,
+    methodNote,
   } = usePrayerTimesHome();
 
   // 0.5 Update rate balances ultra-smooth UI tracking. Android is aggressively throttled to 2.0 to prevent event bridge glutter.
@@ -153,12 +166,7 @@ export function QiblaScreen() {
   useEffect(() => {
     if (heading == null) return;
     
-    // Shortest path algorithm for wrap-around (e.g. 359 -> 1)
-    let diff = heading - prevHeadingRef.current;
-    if (diff > 180) diff -= 360;
-    else if (diff < -180) diff += 360;
-
-    continuousHeadingRef.current += diff;
+    continuousHeadingRef.current += headingDelta(heading, prevHeadingRef.current);
     prevHeadingRef.current = heading;
 
     if (Platform.OS === 'android') {
@@ -193,34 +201,25 @@ export function QiblaScreen() {
 
   const ringProgress = bearing != null ? (bearing / 360) * CIRC : 0;
 
-  const locationOk = !!coords && !permissionDenied && !locationError;
-
-  // --- Alignment / “satisfied” feedback ---
-  const deltaDeg = useMemo(() => {
-    if (bearing == null || heading == null) return null;
-    const raw = ((bearing - heading + 540) % 360) - 180; // [-180, 180]
-    return Math.abs(raw);
-  }, [bearing, heading]);
-
+  const directionReady = heading != null && !compassError;
+  const cardinalStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${-headingSv.value}deg` }],
+  }));
+  const uprightStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${headingSv.value}deg` }],
+  }));
+  const deltaDeg = bearing != null && directionReady ? headingDelta(bearing, heading) : null;
+  const wasAligned = useRef(false);
   const [aligned, setAligned] = useState(false);
   const alignedSv = useSharedValue(0);
 
   useEffect(() => {
-    const ok = deltaDeg != null && locationOk && !compassError;
-    if (!ok) {
-      setAligned(false);
-      return;
-    }
-
-    // Instant hysteresis: Trigger immediately without sluggish timeout
-    // Lock in at <= 2.5 degrees, release at > 4.5 degrees
-    if (!aligned && deltaDeg <= 2.5) {
-      setAligned(true);
-      hapticSuccess();
-    } else if (aligned && deltaDeg > 4.5) {
-      setAligned(false);
-    }
-  }, [compassError, deltaDeg, locationOk, aligned]);
+    const next = isQiblaAligned(deltaDeg, wasAligned.current);
+    if (next === wasAligned.current) return;
+    wasAligned.current = next;
+    setAligned(next);
+    if (next) hapticSuccess();
+  }, [deltaDeg]);
 
   useEffect(() => {
     // Drop animation using spring for satisfying bounce when matching Qibla
@@ -229,9 +228,6 @@ export function QiblaScreen() {
       stiffness: 150,
       mass: 0.6,
     });
-    if (aligned) {
-      hapticSuccess();
-    }
   }, [aligned, alignedSv]);
 
   const alignedBadgeStyle = useAnimatedStyle(() => {
@@ -267,10 +263,6 @@ export function QiblaScreen() {
   });
 
   const onCalibrate = () => {
-    requestLocation().catch(() => {
-      /* permission / GPS errors surfaced via hook state */
-    });
-    refetchPrayers();
     AppAlert.show(
       'Calibrate compass',
       'Move your phone slowly in a figure-∞ pattern away from metal and magnets, then hold it flat.',
@@ -286,11 +278,11 @@ export function QiblaScreen() {
   };
 
   const currentPrayerKey = hero?.currentSalahRow ?? null;
-  const nextPrayerKey = hero?.countdownTargetRow ?? null;
+  const nextPrayerKey = hero?.nextDay ? null : hero?.countdownTargetRow ?? null;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <Animated.View style={[StyleSheet.absoluteFillObject, fullScreenGlowStyle]} pointerEvents="none" />
+      <Animated.View style={[StyleSheet.absoluteFill, fullScreenGlowStyle]} pointerEvents="none" />
       <CompassGridBackground />
 
       <View style={[styles.headerLift, styles.headerPad]}>
@@ -302,21 +294,19 @@ export function QiblaScreen() {
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled">
-        {locationOk ? (
-          <View style={styles.statusPill}>
-            <PulseDot s={styles} />
-            <SazdaText variant="caption" color="primary" style={styles.statusPillText}>
-              Precise location active
+        <View style={[styles.statusPill, !coords && styles.statusMuted]}>
+          {locating ? <PulseDot s={styles} /> : <View style={styles.dotMuted} />}
+          <SazdaText variant="caption" color={coords ? 'primary' : 'onSurfaceVariant'} style={styles.statusPillText}>
+            {locationStatus}
+          </SazdaText>
+        </View>
+        {coords ? (
+          <Pressable accessibilityRole="button" disabled={locating} onPress={requestLocation} style={styles.refreshLocation}>
+            <SazdaText variant="bodyMedium" color="primary" align="center">
+              {locationCityLabel} · {locating ? 'Updating…' : locationAction}
             </SazdaText>
-          </View>
-        ) : (
-          <View style={[styles.statusPill, styles.statusMuted]}>
-            <View style={styles.dotMuted} />
-            <SazdaText variant="caption" color="onSurfaceVariant" style={styles.statusPillText}>
-              Location needed
-            </SazdaText>
-          </View>
-        )}
+          </Pressable>
+        ) : null}
 
         <SazdaText variant="headlineLarge" color="primary" align="center" style={styles.heroTitle}>
           Qibla Finder
@@ -325,7 +315,7 @@ export function QiblaScreen() {
           Align your soul towards the Sacred House
         </SazdaText>
 
-        {permissionDenied ? (
+        {!coords && !locating && !locationError ? (
           <View style={styles.centerBlock}>
             <SazdaText variant="bodyMedium" color="onSurfaceVariant" align="center">
               We need your location to compute Qibla direction and today&apos;s prayer times.
@@ -334,11 +324,11 @@ export function QiblaScreen() {
               onPress={() => requestLocation()}
               style={({ pressed }) => [styles.btnPrimary, pressed && styles.pressed]}>
               <SazdaText variant="label" color="onPrimary">
-                Enable location
+                {locationAction}
               </SazdaText>
             </Pressable>
           </View>
-        ) : locationError ? (
+        ) : !coords && locationError ? (
           <View style={styles.centerBlock}>
             <SazdaText variant="bodyMedium" color="error" align="center">
               {locationError}
@@ -365,20 +355,18 @@ export function QiblaScreen() {
               <View style={[styles.decoRing, styles.ring2]} />
               <View style={[styles.decoRing, styles.ring3]} />
 
-              <View style={[styles.cardinalRotate, { transform: [{ rotate: '15deg' }] }]}>
-                <SazdaText variant="caption" color="primary" style={[styles.cardinalMark, styles.cmN]}>
-                  N
-                </SazdaText>
-                <SazdaText variant="caption" color="primary" style={[styles.cardinalMark, styles.cmE]}>
-                  E
-                </SazdaText>
-                <SazdaText variant="caption" color="primary" style={[styles.cardinalMark, styles.cmS]}>
-                  S
-                </SazdaText>
-                <SazdaText variant="caption" color="primary" style={[styles.cardinalMark, styles.cmW]}>
-                  W
-                </SazdaText>
-              </View>
+              {directionReady && (
+                <Animated.View style={[styles.cardinalRotate, cardinalStyle]}>
+                  {(['N', 'E', 'S', 'W'] as const).map(letter => (
+                    <Animated.Text
+                      key={letter}
+                      maxFontSizeMultiplier={1.5}
+                      style={[styles.cardinalMark, styles[`cm${letter}`], uprightStyle]}>
+                      {letter}
+                    </Animated.Text>
+                  ))}
+                </Animated.View>
+              )}
 
               <View style={styles.compassMain}>
                 <View style={styles.patternOverlay} pointerEvents="none" />
@@ -415,7 +403,7 @@ export function QiblaScreen() {
                   />
                 </Svg>
 
-                <Animated.View style={[styles.needleStack, needleStyle]}>
+                {directionReady && <Animated.View style={[styles.needleStack, needleStyle]}>
                   <View style={styles.kaabaChip}>
                     <Landmark size={22} color={c.primary} strokeWidth={2} />
                   </View>
@@ -429,7 +417,7 @@ export function QiblaScreen() {
                     </Defs>
                     <Rect x={4} y={0} width={6} height={112} rx={3} fill={`url(#${gradientId})`} />
                   </Svg>
-                </Animated.View>
+                </Animated.View>}
 
                 <View style={styles.centerReadout}>
                   <Animated.View
@@ -440,24 +428,22 @@ export function QiblaScreen() {
                       alignedFillStyle,
                     ]}
                   />
-                  <SazdaText variant="displayLg" color="primary" style={styles.degText}>
+                  <Text maxFontSizeMultiplier={1.15} adjustsFontSizeToFit numberOfLines={1} style={styles.degText}>
                     {Math.round(bearing)}°
-                  </SazdaText>
-                  <SazdaText variant="caption" color="secondary" style={styles.interText}>
+                  </Text>
+                  <Text maxFontSizeMultiplier={1.5} style={styles.interText}>
                     {intercardinal}
-                  </SazdaText>
+                  </Text>
                 </View>
               </View>
             </View>
 
             <Animated.View
               pointerEvents="none"
+              accessibilityElementsHidden={!aligned}
+              importantForAccessibility={aligned ? 'auto' : 'no-hide-descendants'}
               style={[
                 styles.alignedBadge,
-                {
-                  borderColor:
-                    scheme === 'dark' ? 'rgba(254,214,91,0.28)' : 'rgba(115,92,0,0.18)',
-                },
                 alignedBadgeStyle,
               ]}>
               <View style={[styles.alignedDot, { backgroundColor: c.secondary }]} />
@@ -471,24 +457,14 @@ export function QiblaScreen() {
                 <View style={styles.distanceIcon}>
                   <MapPin size={22} color={c.primary} strokeWidth={2} />
                 </View>
-                <View>
+                <View style={styles.distanceDetails}>
                   <SazdaText variant="caption" color="onSurfaceVariant" style={styles.cardKicker}>
                     Distance to Kaaba
                   </SazdaText>
                   <SazdaText variant="headlineMedium" color="primary" style={styles.distanceValue}>
                     {distanceKm != null ? formatDistanceKm(distanceKm) : '—'}
                   </SazdaText>
-                </View>
-              </View>
-              <View style={styles.distanceRight}>
-                <SazdaText variant="caption" color="onSurfaceVariant" style={styles.cardKicker}>
-                  Makkah, SA
-                </SazdaText>
-                <View style={styles.clearRow}>
-                  <View style={styles.clearDot} />
-                  <SazdaText variant="caption" color="secondary" style={styles.clearText}>
-                    Clear path
-                  </SazdaText>
+                  <SazdaText variant="bodyMedium" color="onSurfaceVariant">Makkah, Saudi Arabia</SazdaText>
                 </View>
               </View>
             </View>
@@ -545,7 +521,7 @@ export function QiblaScreen() {
             </SazdaText>
           </View>
           <SazdaText variant="caption" color="onSurfaceVariant" style={styles.timesSub}>
-            ISNA (Aladhan) · local times for your area
+            {methodNote}
           </SazdaText>
 
           {prayerError ? (
@@ -632,6 +608,7 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     paddingBottom: spacing.x3xl + spacing.xl,
     alignItems: 'center',
   },
+  refreshLocation: { minHeight: 44, justifyContent: 'center' },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -639,9 +616,9 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     paddingHorizontal: spacing.md + 2,
     paddingVertical: spacing.sm,
     borderRadius: radius.full,
-    backgroundColor: 'rgba(234, 234, 209, 0.85)',
+    backgroundColor: c.surfaceContainer,
     borderWidth: 1,
-    borderColor: 'rgba(0, 53, 39, 0.06)',
+    borderColor: c.outlineVariant,
     marginTop: spacing.md,
     marginBottom: spacing.md,
   },
@@ -649,6 +626,7 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     backgroundColor: c.surfaceContainerLow,
   },
   statusPillText: {
+    flexShrink: 1,
     fontSize: 10,
     fontFamily: fontFamilies.body,
     fontWeight: '800',
@@ -721,18 +699,21 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    backgroundColor: 'rgba(228, 228, 204, 0.75)',
+    backgroundColor: c.surfaceContainerHighest,
     paddingVertical: spacing.md + 2,
     paddingHorizontal: spacing.xl,
     borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: 'rgba(0, 53, 39, 0.06)',
+    borderColor: c.outlineVariant,
   },
   btnHalf: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 135,
+    paddingHorizontal: spacing.sm,
     minWidth: 0,
   },
   btnLabel: {
+    flexShrink: 1,
     fontWeight: '700',
     textTransform: 'capitalize',
   },
@@ -755,14 +736,14 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     left: 0,
     right: 0,
     bottom: 0,
-    borderColor: 'rgba(228, 228, 204, 0.55)',
+    borderColor: c.outlineVariant,
   },
   ring2: {
     top: 22,
     left: 22,
     right: 22,
     bottom: 22,
-    borderColor: 'rgba(234, 234, 209, 0.75)',
+    borderColor: c.outlineVariant,
   },
   ring3: {
     top: 36,
@@ -777,9 +758,10 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     position: 'absolute',
     width: OUTER - 8,
     height: OUTER - 8,
-    opacity: 0.45,
+    opacity: 0.9,
   },
   cardinalMark: {
+    color: c.primary,
     position: 'absolute',
     fontSize: 10,
     fontWeight: '800',
@@ -795,7 +777,7 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     borderRadius: INNER / 2,
     backgroundColor: c.surfaceContainerLowest,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.65)',
+    borderColor: c.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -806,12 +788,12 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     elevation: 12,
   },
   patternOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: c.primary,
     opacity: 0.03,
   },
   needleStack: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     paddingTop: 14,
     zIndex: 10,
@@ -840,9 +822,9 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     width: CENTER_READOUT,
     height: CENTER_READOUT,
     borderRadius: CENTER_READOUT / 2,
-    backgroundColor: 'rgba(255,255,255,0.94)',
+    backgroundColor: c.surfaceContainerLowest,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.9)',
+    borderColor: c.outlineVariant,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 20,
@@ -853,16 +835,19 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     elevation: 4,
   },
   alignedFill: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: CENTER_READOUT / 2,
   },
   degText: {
+    color: c.primary,
+    maxWidth: CENTER_READOUT - 12,
     fontSize: 36,
     lineHeight: 40,
     fontWeight: '900',
     letterSpacing: -1,
   },
   interText: {
+    color: c.secondary,
     marginTop: 4,
     fontWeight: '800',
     letterSpacing: 3,
@@ -876,9 +861,9 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     justifyContent: 'space-between',
     padding: spacing.lg,
     borderRadius: radius.md + 8,
-    backgroundColor: 'rgba(255,255,255,0.62)',
+    backgroundColor: c.surfaceContainerLow,
     borderWidth: 1,
-    borderColor: 'rgba(228, 228, 204, 0.55)',
+    borderColor: c.outlineVariant,
     marginBottom: spacing.md,
   },
   distanceLeft: {
@@ -892,7 +877,7 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(6, 78, 59, 0.08)',
+    backgroundColor: c.surfaceContainerHighest,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -907,29 +892,9 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     fontWeight: '800',
     marginTop: 2,
   },
-  distanceRight: {
-    alignItems: 'flex-end',
-    paddingLeft: spacing.sm,
-  },
-  clearRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 4,
-  },
-  clearDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: c.secondary,
-  },
-  clearText: {
-    fontWeight: '800',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    fontSize: 10,
-  },
+  distanceDetails: { flex: 1 },
   actionRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: spacing.md,
     width: '100%',
@@ -943,7 +908,7 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     paddingVertical: spacing.md + 2,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.md + 6,
-    backgroundColor: 'rgba(254, 214, 91, 0.28)',
+    backgroundColor: c.surfaceContainer,
     borderWidth: 1,
     borderColor: 'rgba(115, 92, 0, 0.12)',
     marginBottom: spacing.md,
@@ -967,6 +932,7 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     paddingHorizontal: spacing.md,
   },
   alignedBadge: {
+    borderColor: c.outlineVariant,
     alignSelf: 'center',
     marginTop: spacing.md,
     flexDirection: 'row',
@@ -984,6 +950,7 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     borderRadius: 999,
   },
   alignedText: {
+    flexShrink: 1,
     fontWeight: '800',
     letterSpacing: 0.4,
   },
@@ -999,6 +966,7 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     marginBottom: spacing.xs,
   },
   timesTitle: {
+    flexShrink: 1,
     fontWeight: '800',
   },
   timesSub: {
@@ -1009,10 +977,11 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     borderRadius: radius.md + 8,
     backgroundColor: c.surfaceContainerLow,
     borderWidth: 1,
-    borderColor: 'rgba(0, 53, 39, 0.06)',
+    borderColor: c.outlineVariant,
     overflow: 'hidden',
   },
   timeRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1034,10 +1003,12 @@ function createQiblaStyles(c: AppPalette, scheme: ResolvedScheme) {
     alignItems: 'center',
     gap: spacing.sm,
     flexWrap: 'wrap',
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 118,
     minWidth: 0,
   },
   timeName: {
+    flexShrink: 1,
     fontWeight: '600',
   },
   timeValue: {

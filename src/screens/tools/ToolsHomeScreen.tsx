@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react-native';
 import { TabLandingHeader } from '../../components/organisms/TabLandingHeader';
 import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
+import { useCountdownClock } from '../../hooks/useCountdownClock';
 import { usePrayerTimesHome } from '../../hooks/usePrayerTimesHome';
 import { usePrayerStreak } from '../../hooks/usePrayerStreak';
 import type { ToolsStackParamList } from '../../navigation/types';
@@ -28,20 +29,9 @@ import type { AppPalette } from '../../theme/useThemePalette';
 import type { ResolvedScheme } from '../../theme/useThemePalette';
 import { useThemePalette } from '../../theme/useThemePalette';
 import { useProfileStore } from '../../store/profileStore';
-import { formatHhmmTo12h } from '../../utils/prayerTimesDisplay';
-import type { PrayerTimingsDay } from '../../services/prayerTimesApi';
+import { formatCountdown, formatTime12h } from '../../utils/prayerSchedule';
 
 type Nav = NativeStackNavigationProp<ToolsStackParamList, 'ToolsMain'>;
-
-function nextPrayerTimeLabel(
-  timings: PrayerTimingsDay | null,
-  targetName: string | undefined,
-): string {
-  if (!timings || !targetName) return '—';
-  const row = timings[targetName as keyof PrayerTimingsDay];
-  if (!row) return '—';
-  return formatHhmmTo12h(row);
-}
 
 const DAILY_WISDOM_QUOTES = [
   { text: 'Verily, with hardship comes ease.', ref: 'Surah Ash-Sharh 94:5' },
@@ -64,8 +54,17 @@ function getDailyWisdom(dateKey: string) {
   return DAILY_WISDOM_QUOTES[hash % DAILY_WISDOM_QUOTES.length];
 }
 
+// The schedule only changes on a minute boundary. Keep second ticks local.
+function RemainingTime({ target, loading }: { target?: number; loading: boolean }) {
+  const now = useCountdownClock(target, 3_600_000);
+  if (!target) return loading ? '…' : 'Times on Home';
+  return target <= now ? 'Now' : `${formatCountdown(target - now)} left`;
+}
+
 export function ToolsHomeScreen() {
   const navigation = useNavigation<Nav>();
+  const { width, fontScale } = useWindowDimensions();
+  const stackInsights = width / fontScale < 370;
   const displayName = useProfileStore(s => s.displayName.trim() || 'Guest');
   const { colors: c, scheme } = useThemePalette();
   const styles = useMemo(() => createToolsStyles(c, scheme), [c, scheme]);
@@ -74,11 +73,9 @@ export function ToolsHomeScreen() {
   const {
     coords,
     hero,
-    countdownLabel,
     nextPrayerLabel,
-    todayTimings,
+    locationStatus,
     todayDateKey,
-    permissionDenied,
     prayerLoading,
   } = usePrayerTimesHome();
 
@@ -88,11 +85,9 @@ export function ToolsHomeScreen() {
     staleTime: 1000 * 60 * 60,
   });
 
-  const nextTimeDisplay = nextPrayerTimeLabel(todayTimings, hero?.countdownTargetRow);
+  const nextTimeDisplay = hero ? formatTime12h(hero.nextPrayerAt) : '—';
   const nextNameDisplay =
-    todayTimings && hero && !permissionDenied ? nextPrayerLabel : '—';
-  const remainingDisplay =
-    todayTimings && hero && !permissionDenied ? countdownLabel : prayerLoading ? '…' : '—';
+    hero ? nextPrayerLabel : '—';
 
   const dailyWisdom = useMemo(() => getDailyWisdom(todayDateKey), [todayDateKey]);
 
@@ -120,8 +115,8 @@ export function ToolsHomeScreen() {
           </View>
         </View>
 
-        <View style={styles.insightCard}>
-          <View style={styles.insightLeft}>
+        <View style={[styles.insightCard, stackInsights && styles.stacked]}>
+          <View style={[styles.insightLeft, stackInsights && styles.naturalHeight]}>
             <SazdaText variant="bodyMedium" color="onSurfaceVariant" style={styles.insightLabel}>
               Next prayer:{' '}
               <SazdaText variant="bodyMedium" color="primary" style={styles.insightBold}>
@@ -134,12 +129,12 @@ export function ToolsHomeScreen() {
             <View style={styles.pulseRow}>
               <View style={styles.pulseDot} />
               <SazdaText variant="label" color="onSurfaceVariant" style={styles.remainingTiny}>
-                {remainingDisplay === '—' ? 'Times on Home' : `${remainingDisplay} left`}
+                <RemainingTime target={hero?.nextPrayerAt.getTime()} loading={prayerLoading} />
               </SazdaText>
             </View>
           </View>
-          <View style={styles.insightDivider} />
-          <View style={styles.insightRight}>
+          {!stackInsights && <View style={styles.insightDivider} />}
+          <View style={[styles.insightRight, stackInsights && styles.naturalHeight]}>
             <SazdaText variant="bodyMedium" color="onSurfaceVariant" style={styles.insightLabel}>
               Salah streak
             </SazdaText>
@@ -175,11 +170,11 @@ export function ToolsHomeScreen() {
                 Qibla finder
               </SazdaText>
               <SazdaText variant="caption" color="onPrimaryContainer" style={styles.qiblaSub}>
-                Precision compass for your location
+                Compass for your location
               </SazdaText>
               <View style={styles.gpsChip}>
                 <SazdaText variant="label" color="onPrimaryContainer" style={styles.gpsChipText}>
-                  {coords ? 'GPS ready' : 'Set location on Home'}
+                  {coords ? locationStatus : 'Set location on Home'}
                 </SazdaText>
               </View>
             </View>
@@ -359,6 +354,8 @@ function createToolsStyles(c: AppPalette, scheme: ResolvedScheme) {
       letterSpacing: -0.8,
       fontWeight: '800',
     },
+    stacked: { flexDirection: 'column' },
+    naturalHeight: { flex: 0 },
     insightCard: {
       flexDirection: 'row',
       alignItems: 'stretch',
@@ -395,6 +392,7 @@ function createToolsStyles(c: AppPalette, scheme: ResolvedScheme) {
       backgroundColor: c.secondary,
     },
     remainingTiny: {
+      flexShrink: 1,
       fontSize: 10,
       letterSpacing: 1.2,
       opacity: 0.85,
@@ -414,6 +412,7 @@ function createToolsStyles(c: AppPalette, scheme: ResolvedScheme) {
     streakNum: { fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
     streakHint: { fontSize: 10, letterSpacing: 1, opacity: 0.8, marginTop: 4 },
     sectionHead: {
+      flexWrap: 'wrap',
       flexDirection: 'row',
       alignItems: 'baseline',
       justifyContent: 'space-between',
@@ -437,7 +436,7 @@ function createToolsStyles(c: AppPalette, scheme: ResolvedScheme) {
       minHeight: 112,
     },
     qiblaHeroText: { flex: 1, minWidth: 0, paddingRight: spacing.md, zIndex: 2 },
-    qiblaTitle: { color: c.onPrimary, marginBottom: 4 },
+    qiblaTitle: { color: c.onPrimaryContainer, marginBottom: 4 },
     qiblaSub: { opacity: 0.82, lineHeight: 16 },
     gpsChip: {
       alignSelf: 'flex-start',
@@ -554,7 +553,7 @@ function createToolsStyles(c: AppPalette, scheme: ResolvedScheme) {
       marginBottom: spacing.lg,
     },
     wisdomDots: {
-      ...StyleSheet.absoluteFillObject,
+      ...StyleSheet.absoluteFill,
       opacity: 0.05,
       backgroundColor: c.primary,
     },

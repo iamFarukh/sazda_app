@@ -1,9 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  useAppState,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Camera, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
+import { Camera, useCameraDevice } from 'react-native-vision-camera';
 import Animated, {
-  Easing,
   SensorType,
   useAnimatedSensor,
   useAnimatedStyle,
@@ -11,9 +20,8 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { ArrowLeft, Info, MapPin, Target } from 'lucide-react-native';
+import { ArrowLeft, Info, MapPin } from 'lucide-react-native';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
-import { AppState, AppStateStatus } from 'react-native';
 
 import { useCompassHeadingWhileFocused } from '../../hooks/useCompassHeadingWhileFocused';
 import { usePrayerTimesHome } from '../../hooks/usePrayerTimesHome';
@@ -24,27 +32,69 @@ import {
   KAABA_LAT,
   KAABA_LON,
   bearingToKaaba,
-  formatDistanceKm,
+  headingDelta,
+  isQiblaAligned,
   haversineKm,
 } from '../../utils/qiblaBearing';
 
 export function QiblaARScreen() {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
-  const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', next => setAppState(next));
-    return () => sub.remove();
-  }, []);
+  const appState = useAppState();
 
   const { colors: c } = useThemePalette();
 
-  const { hasPermission, requestPermission } = useCameraPermission();
+  const [permission, setPermission] = useState(() =>
+    Camera.getCameraPermissionStatus(),
+  );
+  const [requesting, setRequesting] = useState(false);
+  const [cameraError, setCameraError] = useState(false);
+  const hasPermission = permission === 'granted';
+  // Android can report "denied" even before the very first permission dialog.
+  const [deniedHere, setDeniedHere] = useState(false);
+  const canRequest =
+    permission === 'not-determined' ||
+    (Platform.OS === 'android' && permission === 'denied' && !deniedHere);
   const device = useCameraDevice('back');
+  const { coords, locationStatus } = usePrayerTimesHome();
+  const active = isFocused && appState === 'active';
+  const ready = !!device && hasPermission && !cameraError && !!coords;
 
-  const { coords } = usePrayerTimesHome();
-  const { heading, compassError } = useCompassHeadingWhileFocused(Platform.OS === 'android' ? 1.5 : 0.5);
+  useEffect(() => {
+    if (active) setPermission(Camera.getCameraPermissionStatus());
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || !hasPermission || device || cameraError) return;
+    const timeout = setTimeout(() => setCameraError(true), 3500);
+    return () => clearTimeout(timeout);
+  }, [active, cameraError, device, hasPermission]);
+
+  const retry = async () => {
+    setRequesting(true);
+    try {
+      if (canRequest) {
+        const result = await Camera.requestCameraPermission();
+        setDeniedHere(result === 'denied');
+        setPermission(result);
+      } else if (!hasPermission) {
+        await Linking.openSettings();
+      } else {
+        setCameraError(false);
+      }
+    } catch {
+      Alert.alert(
+        'Camera access',
+        'Check your camera permissions in device settings.',
+      );
+    } finally {
+      setRequesting(false);
+    }
+  };
+
+  const { heading, compassError } = useCompassHeadingWhileFocused(
+    Platform.OS === 'android' ? 1.5 : 0.5,
+  );
 
   const gravity = useAnimatedSensor(SensorType.GRAVITY, { interval: 100 });
 
@@ -66,26 +116,17 @@ export function QiblaARScreen() {
   const prevHeadingRef = useRef(heading ?? 0);
   const continuousHeadingRef = useRef(heading ?? 0);
 
-  // Directional hint text state
-  const [directionHint, setDirectionHint] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!hasPermission) {
-      requestPermission();
-    }
-  }, [hasPermission, requestPermission]);
+  const wasAligned = useRef(false);
 
   useEffect(() => {
     if (heading == null) return;
 
-    let diff = heading - prevHeadingRef.current;
-    if (diff > 180) diff -= 360;
-    else if (diff < -180) diff += 360;
-
-    continuousHeadingRef.current += diff;
+    continuousHeadingRef.current += headingDelta(
+      heading,
+      prevHeadingRef.current,
+    );
     prevHeadingRef.current = heading;
 
-    // Fast, ultra-smooth physics interpolated for AR tracking tracking
     headingSv.value = withSpring(continuousHeadingRef.current, {
       damping: 30,
       stiffness: 400,
@@ -94,35 +135,30 @@ export function QiblaARScreen() {
     });
   }, [heading, headingSv]);
 
-  const deltaDeg = useMemo(() => {
-    if (bearing == null || heading == null) return null;
-    const raw = ((bearing - heading + 540) % 360) - 180;
-    return raw;
-  }, [bearing, heading]);
+  const deltaDeg =
+    active && ready && !compassError && bearing != null && heading != null
+      ? headingDelta(bearing, heading)
+      : null;
+  const directionHint =
+    deltaDeg == null
+      ? 'Finding direction…'
+      : deltaDeg > 0
+      ? 'Turn Right →'
+      : '← Turn Left';
 
   useEffect(() => {
-    if (deltaDeg == null) return;
-    const absDelta = Math.abs(deltaDeg);
-    
-    if (!aligned && absDelta <= 4) {
-      setAligned(true);
-      hapticSuccess();
-      setDirectionHint(null);
-    } else if (aligned && absDelta > 6) {
-      setAligned(false);
-    }
-
-    if (!aligned) {
-      if (deltaDeg > 6 && deltaDeg < 180) {
-        setDirectionHint('Turn Right →');
-      } else if (deltaDeg < -6 && deltaDeg > -180) {
-        setDirectionHint('← Turn Left');
-      }
-    }
-  }, [deltaDeg, aligned]);
+    const next = isQiblaAligned(deltaDeg, wasAligned.current, 4);
+    if (next === wasAligned.current) return;
+    wasAligned.current = next;
+    setAligned(next);
+    if (next) hapticSuccess();
+  }, [deltaDeg]);
 
   useEffect(() => {
-    alignedSv.value = withSpring(aligned ? 1 : 0, { damping: 14, stiffness: 120 });
+    alignedSv.value = withSpring(aligned ? 1 : 0, {
+      damping: 14,
+      stiffness: 120,
+    });
   }, [aligned, alignedSv]);
 
   // Transform matrix to rotate the AR arrow layer relative to Kaaba
@@ -134,7 +170,7 @@ export function QiblaARScreen() {
     return {
       transform: [
         { perspective: 1000 },
-        { rotateX: '-12deg' }, 
+        { rotateX: '-12deg' },
         { rotateZ: `${rel}deg` },
         // Glow/Pop when aligned
         { scale: 1 + alignedSv.value * 0.1 },
@@ -158,20 +194,58 @@ export function QiblaARScreen() {
     };
   });
 
-  if (!hasPermission) {
+  if (!ready || !device) {
+    const waiting = requesting || (hasPermission && !cameraError && !!coords);
+    const message = !coords
+      ? 'Set your location in Qibla Finder to use AR.'
+      : requesting
+      ? 'Waiting for camera access…'
+      : canRequest && !deniedHere
+      ? 'Allow camera access to see the Qibla arrow over your surroundings.'
+      : !hasPermission
+      ? canRequest
+        ? 'Camera access is off. Allow access to use AR.'
+        : 'Camera access is off. Enable camera access in settings to use AR.'
+      : cameraError
+      ? 'The rear camera is unavailable. You can still use Qibla Finder.'
+      : 'Starting the rear camera…';
+    const action = canRequest
+      ? deniedHere
+        ? 'Try again'
+        : 'Allow camera access'
+      : !hasPermission
+      ? 'Open settings'
+      : 'Try again';
     return (
-      <View style={[styles.center, { backgroundColor: c.surface }]}>
-        <Text style={[styles.textCenter, { color: c.onSurface }]}>Requesting camera permission...</Text>
-      </View>
-    );
-  }
-
-  if (device == null) {
-    return (
-      <View style={[styles.center, { backgroundColor: c.surface }]}>
-        <ActivityIndicator size="large" color={c.primary} />
-        <Text style={[styles.textCenter, { color: c.onSurface, marginTop: 12 }]}>Initializing AR Camera...</Text>
-      </View>
+      <SafeAreaView style={[styles.center, { backgroundColor: c.surface }]}>
+        <Text style={[styles.textCenter, { color: c.onSurface }]}>
+          {message}
+        </Text>
+        {waiting ? (
+          <ActivityIndicator color={c.primary} />
+        ) : (
+          coords && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={retry}
+              style={[styles.action, { backgroundColor: c.primary }]}
+            >
+              <Text style={[styles.textCenter, { color: c.onPrimary }]}>
+                {action}
+              </Text>
+            </Pressable>
+          )
+        )}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => navigation.goBack()}
+          style={styles.action}
+        >
+          <Text style={[styles.textCenter, { color: c.primary }]}>
+            Back to Qibla Finder
+          </Text>
+        </Pressable>
+      </SafeAreaView>
     );
   }
 
@@ -180,24 +254,39 @@ export function QiblaARScreen() {
       <Camera
         style={StyleSheet.absoluteFill}
         device={device}
-        isActive={isFocused && appState === 'active'}
-        format={undefined}
+        isActive={active}
+        onError={() => setCameraError(true)}
       />
-      
+
       {/* Dark tint over camera */}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]} />
+      <View style={[StyleSheet.absoluteFill, styles.tint]} />
 
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         {/* Header */}
         <View style={styles.header}>
-          <Pressable onPress={() => navigation.goBack()} style={styles.iconBtn}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to Qibla Finder"
+            onPress={() => navigation.goBack()}
+            style={styles.iconBtn}
+          >
             <ArrowLeft color="#fff" size={24} />
           </Pressable>
           <View style={styles.makkahBadge}>
-            <MapPin color={c.primary} size={14} style={{ marginRight: 6 }} />
+            <MapPin color={c.primary} size={14} style={styles.pin} />
             <Text style={styles.badgeText}>MAKKAH</Text>
           </View>
-          <Pressable onPress={() => {}} style={styles.iconBtn}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="About AR"
+            onPress={() =>
+              Alert.alert(
+                'Using AR',
+                'Hold your phone upright and turn until the arrow points up. The direction depends on your compass and location.',
+              )
+            }
+            style={styles.iconBtn}
+          >
             <Info color="#fff" size={24} />
           </Pressable>
         </View>
@@ -205,17 +294,21 @@ export function QiblaARScreen() {
         {/* 3D AR Arrow Graphic */}
         <View style={styles.arStage}>
           {compassError ? (
-            <Text style={styles.compassErr}>Compass Error: Please calibrate your device.</Text>
+            <Text style={styles.compassErr}>
+              Compass Error: Please calibrate your device.
+            </Text>
           ) : (
             <>
               <Animated.View style={[styles.arrowContainer, arArrowStyle]}>
-                <View style={[styles.arrowTop, { borderBottomColor: c.secondaryContainer }]} />
-                <View style={[styles.arrowBg, { backgroundColor: c.secondaryContainer }]} />
+                <View
+                  style={[styles.arrowTop, { borderBottomColor: c.gold }]}
+                />
+                <View style={[styles.arrowBg, { backgroundColor: c.gold }]} />
               </Animated.View>
-              
+
               {/* Direction Hint below the arrow */}
               <Animated.View style={[styles.hintCard, hintStyle]}>
-                <Text style={styles.hintText}>{directionHint ?? 'Aligning...'}</Text>
+                <Text style={styles.hintText}>{directionHint}</Text>
               </Animated.View>
             </>
           )}
@@ -223,35 +316,59 @@ export function QiblaARScreen() {
 
         {/* Bottom Status Blocks */}
         <View style={styles.bottomSection}>
-
           <Animated.View style={tiltBannerStyle}>
-            <View style={[styles.tiltBanner, { backgroundColor: 'rgba(10, 24, 20, 0.85)' }]}>
-              <Text style={{ color: '#fed65b', fontWeight: '800', fontSize: 13 }}>TILT SENSOR</Text>
-              <Text style={{ color: '#fff', fontSize: 12, marginTop: 2 }}>Hold your phone completely upright for AR precision.</Text>
+            <View style={[styles.tiltBanner, styles.glass]}>
+              <Text style={styles.tiltLabel}>TILT SENSOR</Text>
+              <Text style={styles.tiltMessage}>
+                Hold your phone completely upright for AR precision.
+              </Text>
             </View>
           </Animated.View>
 
-          <View style={[styles.hudCard, { backgroundColor: 'rgba(10, 24, 20, 0.85)' }]}>
+          <View style={[styles.hudCard, styles.glass]}>
+            <Text style={styles.locationStatus}>{locationStatus}</Text>
             {aligned ? (
-              <View style={[styles.hudTopAligned, { backgroundColor: c.secondaryContainer }]}>
-                <View style={[styles.alignedDot, { backgroundColor: c.onSecondaryContainer }]} />
-                <Text style={[styles.alignedText, { color: c.onSecondaryContainer }]}>YOU ARE FACING QIBLA</Text>
+              <View
+                style={[
+                  styles.hudTopAligned,
+                  { backgroundColor: c.secondaryContainer },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.alignedDot,
+                    { backgroundColor: c.onSecondaryContainer },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.alignedText,
+                    { color: c.onSecondaryContainer },
+                  ]}
+                >
+                  YOU ARE FACING QIBLA
+                </Text>
               </View>
             ) : null}
 
             <View style={styles.hudBody}>
               <View style={styles.hudCol}>
                 <Text style={styles.hudLabel}>BEARING</Text>
-                <Text style={styles.hudValue}>{bearing != null ? `${Math.round(bearing)}°` : '—'}</Text>
+                <Text style={styles.hudValue}>
+                  {bearing != null ? `${Math.round(bearing)}°` : '—'}
+                </Text>
               </View>
               <View style={styles.hudDivider} />
               <View style={styles.hudCol}>
                 <Text style={styles.hudLabel}>DISTANCE</Text>
-                <Text style={styles.hudValue}>{distanceKm != null ? `${Math.round(distanceKm).toLocaleString()} km` : '—'}</Text>
+                <Text style={styles.hudValue}>
+                  {distanceKm != null
+                    ? `${Math.round(distanceKm).toLocaleString()} km`
+                    : '—'}
+                </Text>
               </View>
             </View>
           </View>
-          
         </View>
       </SafeAreaView>
     </View>
@@ -259,6 +376,11 @@ export function QiblaARScreen() {
 }
 
 const styles = StyleSheet.create({
+  tint: { backgroundColor: 'rgba(0,0,0,0.4)' },
+  pin: { marginRight: 6 },
+  glass: { backgroundColor: 'rgba(10, 24, 20, 0.85)' },
+  tiltLabel: { color: '#fed65b', fontWeight: '800', fontSize: 13 },
+  tiltMessage: { color: '#fff', fontSize: 12, marginTop: 2 },
   container: {
     flex: 1,
     backgroundColor: '#000',
@@ -267,12 +389,17 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'space-between',
   },
+  locationStatus: { color: '#fff', textAlign: 'center', paddingVertical: 8 },
+  action: { padding: 14, borderRadius: 24 },
   center: {
+    padding: 24,
+    gap: 16,
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   textCenter: {
+    textAlign: 'center',
     fontFamily: fontFamilies.body,
     fontSize: 16,
   },
@@ -315,7 +442,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingBottom: 64, // offset center slightly up
+    paddingBottom: 64,
   },
   compassErr: {
     color: '#ffdad6',
@@ -354,7 +481,7 @@ const styles = StyleSheet.create({
   },
   hintCard: {
     position: 'absolute',
-    bottom: -60,
+    bottom: 4,
     backgroundColor: 'rgba(0,0,0,0.4)',
     paddingHorizontal: 20,
     paddingVertical: 10,
@@ -424,7 +551,8 @@ const styles = StyleSheet.create({
   },
   hudValue: {
     color: '#fff',
-    fontSize: 32,
+    textAlign: 'center',
+    fontSize: 24,
     fontWeight: '800',
   },
 });

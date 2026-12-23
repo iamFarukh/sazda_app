@@ -20,7 +20,7 @@ import {
 } from '../../../features/zakat';
 import { useZakatStore } from '../../../store/zakatStore';
 import { useAuthStore } from '../../../store/authStore';
-import { pullAndMergeZakat, setZakatSyncUser } from '../../../services/zakatCloudSync';
+import { pullAndMergeZakat, setZakatSyncUser } from '../../../services/firebase/zakatCloudSync';
 import type { ToolsStackParamList } from '../../../navigation/types';
 import { radius } from '../../../theme/radius';
 import { spacing } from '../../../theme/spacing';

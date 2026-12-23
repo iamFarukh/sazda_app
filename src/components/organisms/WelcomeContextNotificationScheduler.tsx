@@ -2,14 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { useQuery } from '@tanstack/react-query';
 import notifee, { AuthorizationStatus } from '@notifee/react-native';
-import { fetchPrayerTimings, type PrayerTimingsDay } from '../../services/prayerTimesApi';
+import { usePrayerCalculation } from '../../store/prayerLocationStore';
+import {
+  prayerDayQuery,
+  type PrayerTimingsDay,
+} from '../../services/prayerTimesApi';
 import { computePrayerHeroState } from '../../utils/prayerSchedule';
 import { useSimpleGeolocation } from '../../hooks/useSimpleGeolocation';
 import { useAdhanSettingsStore } from '../../store/adhanSettingsStore';
 import { useNotificationOnboardingStore } from '../../store/notificationOnboardingStore';
 import { useWelcomeNotificationStore } from '../../store/welcomeNotificationStore';
-import { buildWelcomeContextNotificationPayload } from '../../services/welcomeContextNotification';
-import { displayWelcomeContextNotification } from '../../services/prayerReminders';
+import { buildWelcomeContextNotificationPayload } from '../../services/notifications/welcomeContextNotification';
+import { displayWelcomeContextNotification } from '../../services/notifications/prayerReminders';
 
 const WELCOME_DELAY_MIN_MS = 5000;
 const WELCOME_DELAY_MAX_MS = 10000;
@@ -20,14 +24,22 @@ const WELCOME_DELAY_MAX_MS = 10000;
  */
 export function WelcomeContextNotificationScheduler() {
   const { coords } = useSimpleGeolocation();
-  const [tick, setTick] = useState(0);
+  const [tick, setTick] = useState(Date.now);
   const [dateKey, setDateKey] = useState(() => dayjs().format('DD-MM-YYYY'));
 
   const masterEnabled = useAdhanSettingsStore(s => s.masterEnabled);
-  const pendingWelcome = useNotificationOnboardingStore(s => s.pendingWelcomeContextNotification);
-  const setPendingWelcome = useNotificationOnboardingStore(s => s.setPendingWelcomeContextNotification);
-  const hasSentWelcome = useWelcomeNotificationStore(s => s.hasSentWelcomeContextNotification);
-  const markWelcomeSent = useWelcomeNotificationStore(s => s.markWelcomeContextSent);
+  const pendingWelcome = useNotificationOnboardingStore(
+    s => s.pendingWelcomeContextNotification,
+  );
+  const setPendingWelcome = useNotificationOnboardingStore(
+    s => s.setPendingWelcomeContextNotification,
+  );
+  const hasSentWelcome = useWelcomeNotificationStore(
+    s => s.hasSentWelcomeContextNotification,
+  );
+  const markWelcomeSent = useWelcomeNotificationStore(
+    s => s.markWelcomeContextSent,
+  );
 
   const prevMasterRef = useRef<boolean | null>(null);
   const masterFlipRef = useRef(false);
@@ -52,51 +64,45 @@ export function WelcomeContextNotificationScheduler() {
   );
 
   useEffect(() => {
+    if (hasSentWelcome) return;
     const id = setInterval(() => {
-      setTick(t => t + 1);
+      setTick(Date.now());
       const d = dayjs().format('DD-MM-YYYY');
       setDateKey(prev => (d !== prev ? d : prev));
     }, 15_000);
     return () => clearInterval(id);
-  }, []);
+  }, [hasSentWelcome]);
 
-  const tomorrowKey = useMemo(() => dayjs().add(1, 'day').format('DD-MM-YYYY'), [dateKey]);
-  const yesterdayKey = useMemo(() => dayjs().subtract(1, 'day').format('DD-MM-YYYY'), [dateKey]);
+  const tomorrowKey = dayjs(tick).add(1, 'day').format('DD-MM-YYYY');
+  const yesterdayKey = dayjs(tick).subtract(1, 'day').format('DD-MM-YYYY');
 
-  const enabled = !!coords;
+  const enabled = !!coords && !hasSentWelcome && masterEnabled;
 
-  const todayQuery = useQuery({
-    queryKey: ['prayerTimes', coords?.lat, coords?.lon, dateKey, 2],
-    queryFn: () => fetchPrayerTimings(coords!.lat, coords!.lon, dateKey, 2),
-    enabled,
-    staleTime: 1000 * 60 * 10,
-  });
-
-  const tomorrowQuery = useQuery({
-    queryKey: ['prayerTimes', coords?.lat, coords?.lon, tomorrowKey, 2],
-    queryFn: () => fetchPrayerTimings(coords!.lat, coords!.lon, tomorrowKey, 2),
-    enabled,
-    staleTime: 1000 * 60 * 10,
-  });
+  const calc = usePrayerCalculation();
+  const todayQuery = useQuery(prayerDayQuery(coords, dateKey, calc, enabled));
+  const tomorrowQuery = useQuery(
+    prayerDayQuery(coords, tomorrowKey, calc, enabled),
+  );
 
   const nowBeforeFajr = useMemo(() => {
     if (!todayQuery.data) return false;
     const day0 = new Date();
     day0.setHours(0, 0, 0, 0);
     const match = todayQuery.data.Fajr.match(/(\d{1,2}):(\d{2})/);
-    const h = match ? Number(match[1]) : Number(todayQuery.data.Fajr.split(':')[0]);
-    const m = match ? Number(match[2]) : Number(todayQuery.data.Fajr.split(':')[1]);
+    const h = match
+      ? Number(match[1])
+      : Number(todayQuery.data.Fajr.split(':')[0]);
+    const m = match
+      ? Number(match[2])
+      : Number(todayQuery.data.Fajr.split(':')[1]);
     const fajr = new Date(day0);
     fajr.setHours(h, m, 0, 0);
     return tick >= 0 && Date.now() < fajr.getTime();
   }, [todayQuery.data, tick]);
 
-  const yesterdayQuery = useQuery({
-    queryKey: ['prayerTimes', coords?.lat, coords?.lon, yesterdayKey, 2],
-    queryFn: () => fetchPrayerTimings(coords!.lat, coords!.lon, yesterdayKey, 2),
-    enabled: enabled && nowBeforeFajr,
-    staleTime: 1000 * 60 * 60 * 24,
-  });
+  const yesterdayQuery = useQuery(
+    prayerDayQuery(coords, yesterdayKey, calc, enabled && nowBeforeFajr),
+  );
 
   const todayData = todayQuery.data ?? null;
   const tomorrowData = tomorrowQuery.data ?? null;
@@ -147,22 +153,38 @@ export function WelcomeContextNotificationScheduler() {
       }
 
       const delayMs =
-        WELCOME_DELAY_MIN_MS + Math.floor(Math.random() * (WELCOME_DELAY_MAX_MS - WELCOME_DELAY_MIN_MS));
+        WELCOME_DELAY_MIN_MS +
+        Math.floor(
+          Math.random() * (WELCOME_DELAY_MAX_MS - WELCOME_DELAY_MIN_MS),
+        );
 
       timeoutRef.current = setTimeout(async () => {
         timeoutRef.current = null;
-        if (useWelcomeNotificationStore.getState().hasSentWelcomeContextNotification) {
+        if (
+          useWelcomeNotificationStore.getState()
+            .hasSentWelcomeContextNotification
+        ) {
           inFlightRef.current = false;
           return;
         }
         try {
-          const { today, tomorrow, yesterday, nowBeforeFajr: nb } = dataRef.current;
+          const {
+            today,
+            tomorrow,
+            yesterday,
+            nowBeforeFajr: nb,
+          } = dataRef.current;
           if (!today || !tomorrow) {
             inFlightRef.current = false;
             return;
           }
           const y = nb && yesterday ? yesterday : null;
-          const freshHero = computePrayerHeroState(new Date(), today, tomorrow, y);
+          const freshHero = computePrayerHeroState(
+            new Date(),
+            today,
+            tomorrow,
+            y,
+          );
           const payload = buildWelcomeContextNotificationPayload(freshHero);
           await displayWelcomeContextNotification(payload);
         } catch {
@@ -173,7 +195,14 @@ export function WelcomeContextNotificationScheduler() {
         }
       }, delayMs);
     });
-  }, [hasSentWelcome, pendingWelcome, masterEnabled, dataReady, setPendingWelcome, markWelcomeSent]);
+  }, [
+    hasSentWelcome,
+    pendingWelcome,
+    masterEnabled,
+    dataReady,
+    setPendingWelcome,
+    markWelcomeSent,
+  ]);
 
   return null;
 }

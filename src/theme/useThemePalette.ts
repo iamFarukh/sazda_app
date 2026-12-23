@@ -1,7 +1,7 @@
 import { useColorScheme } from 'react-native';
 import { useMemo } from 'react';
 import { useThemeStore } from '../store/themeStore';
-import { useIslamicContext } from '../context/useIslamicContext';
+import { useIslamicContext } from '../hooks/useIslamicContext';
 import type { colors } from './colors';
 
 export type ResolvedScheme = 'light' | 'dark';

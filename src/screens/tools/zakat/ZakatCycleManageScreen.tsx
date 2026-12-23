@@ -1,13 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
-  Keyboard,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';

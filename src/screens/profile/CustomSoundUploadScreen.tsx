@@ -65,7 +65,7 @@ export function CustomSoundUploadScreen() {
 
   const handleDelete = async (id: string, uri: string) => {
     // Check if the sound is currenly in use by any prayer
-    const inUseBy = Object.entries(byPrayer).filter(([prayer, settings]) => settings.soundId === id);
+    const inUseBy = Object.entries(byPrayer).filter(([, settings]) => settings.soundId === id);
     if (inUseBy.length > 0) {
       AppAlert.show(
         'Sound in Use',

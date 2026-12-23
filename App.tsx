@@ -2,11 +2,11 @@
  * @format
  */
 import { StatusBar, View, StyleSheet } from 'react-native';
-import { useState } from 'react';
+import { useAppStore } from './src/store/appStore';
 import { AppProviders } from './src/app/AppProviders';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { useThemePalette } from './src/theme/useThemePalette';
-import { AnimatedSplashScreen } from './src/components/AnimatedSplashScreen';
+import { AnimatedSplashScreen } from './src/components/organisms/AnimatedSplashScreen';
 import { AppAlertManager } from './src/components/organisms/AppAlert/AppAlertManager';
 import { ErrorBoundary } from './src/components/atoms/ErrorBoundary';
 
@@ -16,16 +16,17 @@ function ThemedStatusBar() {
 }
 
 function AppContent() {
-  const [isAppReady, setIsAppReady] = useState(false);
+  const showSplash = useAppStore(s => s.showSplash);
+  const hideSplash = useAppStore(s => s.hideSplash);
 
   return (
     <View style={StyleSheet.absoluteFill}>
       <ThemedStatusBar />
       <RootNavigator />
       <AppAlertManager />
-      {!isAppReady && (
+      {showSplash && (
         <View style={[StyleSheet.absoluteFill, { zIndex: 9999, elevation: 9999 }]}>
-          <AnimatedSplashScreen onAnimationEnd={() => setIsAppReady(true)} />
+          <AnimatedSplashScreen onAnimationEnd={hideSplash} />
         </View>
       )}
     </View>

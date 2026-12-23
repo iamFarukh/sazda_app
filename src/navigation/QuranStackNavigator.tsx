@@ -1,4 +1,5 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useReducedMotion } from 'react-native-reanimated';
 import { QuranHomeScreen } from '../screens/quran/QuranHomeScreen';
 import { SurahListScreen } from '../screens/quran/SurahListScreen';
 import { MushafReaderScreen } from '../screens/quran/MushafReaderScreen';
@@ -11,12 +12,17 @@ import type { QuranStackParamList } from './types';
 const Stack = createNativeStackNavigator<QuranStackParamList>();
 
 export function QuranStackNavigator() {
+  const reduced = useReducedMotion();
   const screenOptions = useThemedStackScreenOptions();
   return (
     <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="QuranHome" component={QuranHomeScreen} />
       <Stack.Screen name="SurahList" component={SurahListScreen} />
-      <Stack.Screen name="SurahReader" component={SurahReaderScreen} />
+      <Stack.Screen
+        name="SurahReader"
+        component={SurahReaderScreen}
+        options={{ animation: reduced ? 'none' : 'fade' }}
+      />
       <Stack.Screen
         name="QuranAudioPlayer"
         component={QuranAudioPlayerScreen}

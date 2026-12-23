@@ -1,3 +1,4 @@
+import { useThemePalette } from '../../theme/useThemePalette';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -102,7 +103,9 @@ export function MushafReaderScreen() {
   const opacity = useRef(new Animated.Value(0)).current;
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const theme = useMushafReaderStore(s => s.theme);
+  const {scheme} = useThemePalette();
+  const themeChoice = useMushafReaderStore(s => s.theme);
+  const theme = themeChoice ?? scheme;
   const fontScale = useMushafReaderStore(s => s.fontScale);
   const showTranslation = useMushafReaderStore(s => s.showTranslation);
   const setLastReadPage = useMushafReaderStore(s => s.setLastReadPage);
@@ -127,7 +130,7 @@ export function MushafReaderScreen() {
 
   const toastAnimStyle = useAnimatedStyle(() => {
     return { opacity: toastOpacity.value };
-  }, [toastOpacity]);
+  });
 
   const flashLimitToast = useCallback(
     (text: string) => {
@@ -312,8 +315,6 @@ export function MushafReaderScreen() {
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
       <StatusBar
-        translucent
-        backgroundColor="transparent"
         barStyle={theme === 'dark' ? 'light-content' : 'dark-content'}
       />
       <Pressable
@@ -418,7 +419,7 @@ export function MushafReaderScreen() {
               </Text>
             </View>
             <Text style={[styles.juzHint, { color: palette.textMuted }]}>
-              Juz {juz} · {MUSHAF_TOTAL_PAGES} pages
+              Para {juz} · {MUSHAF_TOTAL_PAGES} pages
             </Text>
           </View>
           <View style={styles.topRight}>
@@ -445,7 +446,7 @@ export function MushafReaderScreen() {
                 scheduleAutoHide();
               }}>
               <Languages size={24} color={showTranslation ? palette.accent : palette.textMuted} strokeWidth={2} />
-              <Text style={[styles.bottomLabel, { color: palette.textMuted }]}>Translate</Text>
+              <Text style={[styles.bottomLabel, { color: palette.textMuted }]}>Tarjuma</Text>
             </Pressable>
 
             <Pressable
@@ -492,13 +493,16 @@ export function MushafReaderScreen() {
             <Text style={[styles.modalTitle, { color: palette.text }]}>Mushaf appearance</Text>
             <Text style={[styles.modalSub, { color: palette.textMuted }]}>Theme</Text>
             <View style={styles.themeRow}>
+              <Pressable onPress={() => setTheme(null)} style={[styles.themeChip, !themeChoice && {borderColor:palette.accent}]}>
+                <Text style={{color:palette.text}}>App</Text>
+              </Pressable>
               {(['light', 'sepia', 'dark'] as MushafTheme[]).map(t => (
                 <Pressable
                   key={t}
                   onPress={() => setTheme(t)}
                   style={[
                     styles.themeChip,
-                    theme === t && { borderColor: palette.accent, borderWidth: 2 },
+                    themeChoice === t && { borderColor: palette.accent, borderWidth: 2 },
                     { backgroundColor: palette.background },
                   ]}>
                   <Text style={{ color: palette.text }}>{t[0].toUpperCase() + t.slice(1)}</Text>

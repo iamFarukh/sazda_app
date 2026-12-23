@@ -12,7 +12,7 @@ export async function ensureGeneralNotificationChannel(vibrationEnabled: boolean
   }
 
   await notifee.createChannel({
-    id: ANDROID_CHANNEL_GENERAL_ID,
+    id: vibrationEnabled ? ANDROID_CHANNEL_GENERAL_ID : ANDROID_CHANNEL_GENERAL_ID + '-quiet',
     name: 'Reminders & updates',
     importance: AndroidImportance.DEFAULT,
     sound: 'default',
@@ -20,7 +20,7 @@ export async function ensureGeneralNotificationChannel(vibrationEnabled: boolean
     visibility: AndroidVisibility.PRIVATE,
   });
 
-  return ANDROID_CHANNEL_GENERAL_ID;
+  return vibrationEnabled ? ANDROID_CHANNEL_GENERAL_ID : ANDROID_CHANNEL_GENERAL_ID + '-quiet';
 }
 
 /**
@@ -32,7 +32,7 @@ export async function ensureRamadanNotificationChannel(vibrationEnabled: boolean
   }
 
   await notifee.createChannel({
-    id: ANDROID_CHANNEL_RAMADAN_ID,
+    id: vibrationEnabled ? ANDROID_CHANNEL_RAMADAN_ID : ANDROID_CHANNEL_RAMADAN_ID + '-quiet',
     name: 'Ramadan (Suhoor & Iftar)',
     importance: AndroidImportance.DEFAULT,
     sound: 'default',
@@ -40,5 +40,5 @@ export async function ensureRamadanNotificationChannel(vibrationEnabled: boolean
     visibility: AndroidVisibility.PRIVATE,
   });
 
-  return ANDROID_CHANNEL_RAMADAN_ID;
+  return vibrationEnabled ? ANDROID_CHANNEL_RAMADAN_ID : ANDROID_CHANNEL_RAMADAN_ID + '-quiet';
 }

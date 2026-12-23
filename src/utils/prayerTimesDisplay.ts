@@ -12,8 +12,10 @@ export function formatHhmmTo12h(hhmm: string): string {
   const h = Number(parts[0]);
   const m = Number(parts[1]);
   if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
-  const d = new Date(2000, 0, 1, h, m, 0, 0);
+  // The provider already supplied a local clock reading. Format it without a second zone conversion.
+  const d = new Date(Date.UTC(2000, 0, 1, h, m));
   return d.toLocaleTimeString(undefined, {
+    timeZone: 'UTC',
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,

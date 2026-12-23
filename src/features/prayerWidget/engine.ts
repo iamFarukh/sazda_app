@@ -236,8 +236,8 @@ export function computePrayerWidgetSnapshot(
 
 /**
  * Builds boundary-driven widget states so widgets can update exactly at prayer boundaries
- * without doing heavy computations themselves.\n+ *
- * Includes: Fajr, Sunrise, Dhuhr, Asr, Maghrib, Isha, plus tomorrow Fajr.
+ * without doing heavy computations themselves.
+ * Includes: Fajr, Sunrise, Dhuhr, Asr, Maghrib, Isha, and local midnight. The next day supplies its own Fajr.
  */
 export function computePrayerWidgetTimelineEntries(
   now: Date,
@@ -247,14 +247,12 @@ export function computePrayerWidgetTimelineEntries(
   yesterday?: PrayerTimingsDay | null,
 ): PrayerWidgetTimelineEntry[] {
   const { day0, t } = parseDay(now, today);
-  const dayP1 = addLocalDays(day0, 1);
-  const fajrTomorrow = parseTimeOnLocalDay(tomorrow.Fajr, dayP1);
-
   const makruhSunriseEnd = new Date(t.Sunrise.getTime() + MAKRUH_SUNRISE_MINUTES * 60 * 1000);
   const makruhStart = new Date(Math.max(t.Sunrise.getTime(), t.Dhuhr.getTime() - MAKRUH_BEFORE_DHUHR_MINUTES * 60 * 1000));
   const makruhSunsetStart = new Date(t.Maghrib.getTime() - MAKRUH_SUNSET_MINUTES * 60 * 1000);
 
   const boundaries = [
+    day0,
     t.Fajr,
     t.Sunrise,
     makruhSunriseEnd,
@@ -264,7 +262,6 @@ export function computePrayerWidgetTimelineEntries(
     makruhSunsetStart,
     t.Maghrib,
     t.Isha,
-    fajrTomorrow,
   ]
     .map(d => d.getTime())
     .filter(ms => Number.isFinite(ms))
@@ -283,6 +280,7 @@ export function computePrayerWidgetTimelineEntries(
       yesterday,
     );
     entries.push({
+      dateKey, schedule: snap.schedule,
       atMs,
       mode: snap.mode,
       makruhVariant: snap.makruhVariant,
@@ -300,6 +298,7 @@ export function computePrayerWidgetTimelineEntries(
   if (entries.length === 0) {
     const snap = computePrayerWidgetSnapshot(now, dateKey, today, tomorrow, yesterday);
     entries.push({
+      dateKey, schedule: snap.schedule,
       atMs: now.getTime() + 60_000,
       mode: snap.mode,
       makruhVariant: snap.makruhVariant,

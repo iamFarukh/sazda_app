@@ -18,12 +18,12 @@ import {
 import type { ProfileStackParamList } from '../../navigation/types';
 import {
   ESTIMATED_FULL_OFFLINE_BYTES,
-  OFFLINE_QURAN_VERSION,
   estimateSurahOfflineBytes,
 } from '../../services/offlineQuran/constants';
 import { getOfflineQuranHealth } from '../../services/offlineQuran/reader';
 import { isSurahFullyOffline, readManifest } from '../../services/offlineQuran/manifest';
-import { fetchAllSurahs, type QuranApiSurah } from '../../services/quranApi';
+import { useSurahCatalog } from '../../services/quran/catalog';
+import type { QuranApiSurah } from '../../services/quranApi';
 import { useOfflineQuranDownloadStore } from '../../store/offlineQuranDownloadStore';
 import { useThemePalette } from '../../theme/useThemePalette';
 import { radius } from '../../theme/radius';
@@ -117,11 +117,7 @@ export function OfflineQuranManagerScreen() {
     staleTime: 3_000,
   });
 
-  const { data: surahList } = useQuery({
-    queryKey: ['quran', 'surahs'],
-    queryFn: fetchAllSurahs,
-    staleTime: 1000 * 60 * 60 * 24,
-  });
+  const { data: surahList } = useSurahCatalog();
 
   const byNum = useMemo(() => {
     const m = new Map<number, QuranApiSurah>();
@@ -216,7 +212,7 @@ export function OfflineQuranManagerScreen() {
             kind: 'completed',
             key: `c-${n}`,
             surah: s,
-            sizeLabel: `~${formatBytes(est)} · Audio & translation`,
+            sizeLabel: `~${formatBytes(est)} · Text saved · Audio online`,
           });
         }
       });
@@ -259,7 +255,7 @@ export function OfflineQuranManagerScreen() {
     }
     AppAlert.show(
       'Delete offline Quran?',
-      'Removes every downloaded surah (text, translation, audio URLs) and metadata from this device.',
+      'Removes every downloaded surah (text and translation) and metadata from this device.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -505,7 +501,7 @@ export function OfflineQuranManagerScreen() {
         </Pressable>
 
         <Text style={[styles.cacheHint, { color: c.onSurfaceVariant }]}>
-          Cache v{OFFLINE_QURAN_VERSION} · Pick individual surahs below, or use the bulk queue.
+          Save Arabic text and available translations for offline reading. Audio requires internet.
         </Text>
       </View>
     </View>
@@ -527,13 +523,13 @@ export function OfflineQuranManagerScreen() {
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={[styles.dangerTitle, { color: c.onSurface }]}>Delete all offline data</Text>
           <Text style={[styles.dangerHint, { color: c.onSurfaceVariant }]}>
-            Removes text, translation, audio URLs, and your download queue from this device.
+            Removes saved text, translations and your download queue from this device.
           </Text>
         </View>
       </Pressable>
       <Text style={[styles.footnote, { color: c.onSurfaceVariant }]}>
-        Downloads may pause if the system suspends the app; open this screen and tap Resume to
-        continue. Saved surahs open instantly; audio streams when online.
+        If downloads pause in the background, open this screen and tap Resume to
+        continue. Read saved text offline. Recitation requires an internet connection.
       </Text>
     </View>
   );
@@ -573,13 +569,18 @@ export function OfflineQuranManagerScreen() {
         ListFooterComponent={listFooter}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
-        ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
+        ItemSeparatorComponent={RowSeparator}
       />
     </SafeAreaView>
   );
 }
 
+function RowSeparator() {
+  return <View style={styles.separator} />;
+}
+
 const styles = StyleSheet.create({
+  separator: {height: spacing.sm},
   safe: { flex: 1 },
   topBar: {
     flexDirection: 'row',

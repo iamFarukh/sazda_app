@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { AppAlert } from '../../components/organisms/AppAlert/AppAlert';
 import {
   Pressable,
   ScrollView,
@@ -17,7 +17,7 @@ import { radius } from '../../theme/radius';
 import { spacing } from '../../theme/spacing';
 import { fontFamilies } from '../../theme/typography';
 import { useGeneralNotificationSettingsStore } from '../../store/generalNotificationSettingsStore';
-import { requestNotificationPermission } from '../../services/prayerReminders';
+import { requestNotificationPermission } from '../../services/notifications/prayerReminders';
 
 type Nav = NativeStackNavigationProp<ProfileStackParamList, 'NotificationPreferences'>;
 
@@ -41,9 +41,11 @@ export function NotificationPreferencesScreen() {
   const lastTenNightsReminderEnabled = useGeneralNotificationSettingsStore(s => s.lastTenNightsReminderEnabled);
   const setLastTenNightsReminderEnabled = useGeneralNotificationSettingsStore(s => s.setLastTenNightsReminderEnabled);
 
-  const ensurePerm = useCallback(async () => {
-    await requestNotificationPermission();
-  }, []);
+  const canChange = async (enabled: boolean) => {
+    if (!enabled || await requestNotificationPermission().catch(() => false)) return true;
+    AppAlert.alert('Notifications are off', 'Allow notifications for Sazda in your device settings to receive reminders.');
+    return false;
+  };
 
   const formatQuranTime = () => {
     const h = quranReminderHour % 12 || 12;
@@ -88,11 +90,11 @@ export function NotificationPreferencesScreen() {
             <Switch
               value={streakReminderEnabled}
               onValueChange={async v => {
-                await ensurePerm();
+                if (!(await canChange(v))) return;
                 setStreakReminderEnabled(v);
               }}
               trackColor={{ false: c.outlineVariant, true: c.primaryContainer }}
-              thumbColor={streakReminderEnabled ? c.secondaryContainer : c.surfaceContainerHighest}
+              thumbColor={streakReminderEnabled ? c.onPrimaryContainer : c.surfaceContainerHighest}
             />
           </View>
         </View>
@@ -108,11 +110,11 @@ export function NotificationPreferencesScreen() {
             <Switch
               value={quranReminderEnabled}
               onValueChange={async v => {
-                await ensurePerm();
+                if (!(await canChange(v))) return;
                 setQuranReminderEnabled(v);
               }}
               trackColor={{ false: c.outlineVariant, true: c.primaryContainer }}
-              thumbColor={quranReminderEnabled ? c.secondaryContainer : c.surfaceContainerHighest}
+              thumbColor={quranReminderEnabled ? c.onPrimaryContainer : c.surfaceContainerHighest}
             />
           </View>
           {quranReminderEnabled ? (
@@ -147,11 +149,11 @@ export function NotificationPreferencesScreen() {
             <Switch
               value={ramadanNotificationsEnabled}
               onValueChange={async v => {
-                await ensurePerm();
+                if (!(await canChange(v))) return;
                 setRamadanNotificationsEnabled(v);
               }}
               trackColor={{ false: c.outlineVariant, true: c.primaryContainer }}
-              thumbColor={ramadanNotificationsEnabled ? c.secondaryContainer : c.surfaceContainerHighest}
+              thumbColor={ramadanNotificationsEnabled ? c.onPrimaryContainer : c.surfaceContainerHighest}
             />
           </View>
           {ramadanNotificationsEnabled ? (
@@ -186,11 +188,11 @@ export function NotificationPreferencesScreen() {
                 <Switch
                   value={lastTenNightsReminderEnabled}
                   onValueChange={async v => {
-                    await ensurePerm();
+                    if (!(await canChange(v))) return;
                     setLastTenNightsReminderEnabled(v);
                   }}
                   trackColor={{ false: c.outlineVariant, true: c.primaryContainer }}
-                  thumbColor={lastTenNightsReminderEnabled ? c.secondaryContainer : c.surfaceContainerHighest}
+                  thumbColor={lastTenNightsReminderEnabled ? c.onPrimaryContainer : c.surfaceContainerHighest}
                 />
               </View>
             </>

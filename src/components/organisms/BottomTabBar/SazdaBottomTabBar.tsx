@@ -1,401 +1,290 @@
-import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { CommonActions } from '@react-navigation/native';
+import { memo, useLayoutEffect } from 'react';
+import {
+  I18nManager,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import {
+  CommonActions,
+  getFocusedRouteNameFromRoute,
+} from '@react-navigation/native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { LiquidGlassView } from '@sbaiahmed1/react-native-blur';
 import Animated, {
-  Easing,
-  interpolate,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withTiming,
+  Easing,
 } from 'react-native-reanimated';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { BookOpen, Compass, Grid3x3, House, User } from 'lucide-react-native';
-import type { AppPalette } from '../../../theme/useThemePalette';
+import {
+  BookOpen,
+  Compass,
+  LayoutGrid,
+  House,
+  UserRound,
+} from 'lucide-react-native';
+import { useHomeDock } from '../../../screens/home/homeTheme';
+import { useHomeArrival } from '../../../navigation/HomeArrival';
 import { useThemePalette } from '../../../theme/useThemePalette';
-import { fontFamilies } from '../../../theme/typography';
-import { TAB_STACK_ROOT } from '../../../navigation/tabRootScreens';
-import { hapticMedium } from '../../../utils/appHaptics';
+import { fontFamilies, getFontConfig } from '../../../theme/typography';
+import { getSurahReaderColors } from '../../../services/quran/surahReaderAppearance';
+import { useQuranProgressStore } from '../../../store/quranProgressStore';
+import { hapticLight } from '../../../utils/appHaptics';
+import type { MainTabParamList } from '../../../navigation/types';
 
-/** Large top corners — matches Stitch “sheet” dock (not a narrow floating pill). */
-const DOCK_TOP_RADIUS = 32;
+const icons = {
+  HomeTab: House,
+  QuranTab: BookOpen,
+  ToolsTab: LayoutGrid,
+  QiblaTab: Compass,
+  ProfileTab: UserRound,
+} satisfies Record<keyof MainTabParamList, typeof House>;
 
-type TabKey =
-  | 'HomeTab'
-  | 'QuranTab'
-  | 'ToolsTab'
-  | 'QiblaTab'
-  | 'ProfileTab';
-
-type TabSpec = {
-  key: TabKey;
-  label: string;
-  Icon: (props: {
-    size?: number;
-    color?: string;
-    strokeWidth?: number;
-  }) => ReactNode;
-};
-
-const TAB_SPECS: Record<TabKey, TabSpec> = {
-  HomeTab: { key: 'HomeTab', label: 'Home', Icon: House },
-  QuranTab: { key: 'QuranTab', label: 'Quran', Icon: BookOpen },
-  ToolsTab: { key: 'ToolsTab', label: 'Tools', Icon: Grid3x3 },
-  QiblaTab: { key: 'QiblaTab', label: 'Qibla', Icon: Compass },
-  ProfileTab: { key: 'ProfileTab', label: 'Profile', Icon: User },
-};
-
-const INACTIVE_ICON = 22;
-const ACTIVE_ICON = 22;
-const ACTIVE_LIFT_Y = -12;
-
-const IS_ANDROID = Platform.OS === 'android';
-
-function TabItem({
-  spec,
-  isFocused,
-  onPress,
-  palette,
-}: {
-  spec: TabSpec;
-  isFocused: boolean;
-  onPress: () => void;
-  palette: AppPalette;
-}) {
-  const focusProgress = useSharedValue(isFocused ? 1 : 0);
-  const pressProgress = useSharedValue(0);
-
-  useEffect(() => {
-    const duration = IS_ANDROID
-      ? isFocused
-        ? 220
-        : 160
-      : isFocused
-        ? 420
-        : 280;
-    focusProgress.value = withTiming(isFocused ? 1 : 0, {
-      duration,
-      easing: Easing.out(Easing.quad),
-    });
-  }, [focusProgress, isFocused]);
-
-  const liftStyle = useAnimatedStyle(() => {
-    const liftedY = interpolate(
-      focusProgress.value,
-      [0, 1],
-      [0, ACTIVE_LIFT_Y],
-    );
-    const scale = interpolate(focusProgress.value, [0, 1], [1, 1.06]);
-    const pressScale = interpolate(pressProgress.value, [0, 1], [1, 0.96]);
-    return {
-      transform: [{ translateY: liftedY }, { scale: scale * pressScale }],
-    };
-  });
-
-  const inactiveIconColor = palette.primaryContainer;
-  const inactiveLabelColor = palette.primaryContainer;
-  const activeFg = palette.onPrimary;
-
-  // Cross-fade instead of swapping trees — avoids mount/unmount jank on tab change.
-  const inactiveLayerStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(focusProgress.value, [0, 1], [1, 0]),
-  }));
-  const activeLayerStyle = useAnimatedStyle(() => ({
-    opacity: focusProgress.value,
-  }));
-
-  const bubbleShadow = IS_ANDROID
-    ? styles.activeBubbleShadowAndroid
-    : styles.activeBubbleShadowIos;
-
-  return (
-    <View style={styles.itemFlex}>
-      {/* Pressable outside Reanimated wrapper so hits aren’t dropped on some RN/Reanimated builds. */}
-      <Pressable
-        onPress={onPress}
-        onPressIn={() => {
-          pressProgress.value = withTiming(1, {
-            duration: IS_ANDROID ? 70 : 100,
-            easing: Easing.out(Easing.quad),
-          });
-        }}
-        onPressOut={() => {
-          pressProgress.value = withTiming(0, {
-            duration: IS_ANDROID ? 85 : 120,
-            easing: Easing.out(Easing.quad),
-          });
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={spec.label}
-        style={styles.pressableFill}
-      >
-        <Animated.View style={[styles.itemAnimatedWrap, liftStyle]}>
-          <View style={styles.tabSlot} collapsable={false}>
-            <Animated.View
-              style={[styles.layerBottom, inactiveLayerStyle]}
-              pointerEvents="none"
-              importantForAccessibility={isFocused ? 'no-hide-descendants' : 'yes'}
-            >
-              <View style={styles.inactiveColumn}>
-                <spec.Icon
-                  size={INACTIVE_ICON}
-                  color={inactiveIconColor}
-                  strokeWidth={2}
-                />
-                <Text
-                  style={[styles.labelInactive, { color: inactiveLabelColor }]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.72}
-                >
-                  {spec.label.toUpperCase()}
-                </Text>
-              </View>
-            </Animated.View>
-            <Animated.View
-              style={[styles.layerBottom, activeLayerStyle]}
-              pointerEvents="none"
-              importantForAccessibility={isFocused ? 'yes' : 'no-hide-descendants'}
-            >
-              <View
-                style={[
-                  styles.activeBubble,
-                  bubbleShadow,
-                  { backgroundColor: palette.primary },
-                ]}
-              >
-                <spec.Icon
-                  size={ACTIVE_ICON}
-                  color={activeFg}
-                  strokeWidth={2.25}
-                />
-                <Text
-                  style={[styles.labelActive, { color: activeFg }]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.75}
-                >
-                  {spec.label.toUpperCase()}
-                </Text>
-              </View>
-            </Animated.View>
-          </View>
-        </Animated.View>
-      </Pressable>
-    </View>
-  );
+// Keep all stacks at a stable height when switching to and from Home.
+const dockHeight = 61;
+const topGap = 7;
+export function tabBarHeight(bottomInset: number) {
+  return dockHeight + topGap + Math.max(10, bottomInset);
 }
+
+// The Android dock already sits over Home's graded paper underlay.
+// Avoid capturing the full moving screen behind it on every frame.
+const supportsGlass = Platform.OS === 'ios';
+const palettes = {
+  light: {
+    tint: '#FFFFFF',
+    border: '#FFFFFFDD',
+    veil: '#FFFFFFA8',
+    indicator: '#D9F1E8',
+    active: '#00604B',
+    inactive: '#50665F',
+  },
+  dark: {
+    tint: '#122723',
+    border: '#FFFFFF22',
+    veil: '#122723BD',
+    indicator: '#285246',
+    active: '#B4FFE0',
+    inactive: '#B6C9C3',
+  },
+};
+const direction = I18nManager.isRTL ? -1 : 1;
+
+const TabIcon = memo(function DockGlyph({
+  Icon,
+  color,
+  focused,
+}: {
+  Icon: typeof House;
+  color: string;
+  focused: boolean;
+}) {
+  return <Icon size={22} strokeWidth={focused ? 2.35 : 1.85} color={color} />;
+});
 
 export function SazdaBottomTabBar({
   state,
+  descriptors,
   navigation,
-  insets: insetsProp,
+  insets,
 }: BottomTabBarProps) {
-  const { colors: palette, scheme } = useThemePalette();
-  const routes = state.routes as { name: string }[];
-  const activeRouteName = state.routeNames[state.index] as string;
-
-  const items = useMemo(() => {
-    return routes
-      .map(r => r.name as TabKey)
-      .filter((k): k is TabKey =>
-        Object.prototype.hasOwnProperty.call(TAB_SPECS, k),
-      );
-  }, [routes]);
-
-  const navigationRef = useRef(navigation);
-  const stateRef = useRef(state);
-  navigationRef.current = navigation;
-  stateRef.current = state;
-
-  const onTabPress = useCallback((key: TabKey) => {
-    const nav = navigationRef.current;
-    const st = stateRef.current;
-    const activeName = st.routeNames[st.index];
-    const isFocused = activeName === key;
-    const route = st.routes.find(r => r.name === key);
-    if (!route) {
-      return;
-    }
-
-    const hapticLater = () => {
-      if (IS_ANDROID) {
-        setTimeout(() => hapticMedium(), 0);
-      } else {
-        hapticMedium();
-      }
-    };
-
-    // Match @react-navigation/bottom-tabs: dispatch NAVIGATE with target so the tab router
-    // always receives the action (navigate() from the bar can be a no-op without target).
-    const dispatchToTabNavigator = (action: ReturnType<typeof CommonActions.navigate>) => {
-      nav.dispatch({
-        ...action,
-        target: st.key,
-      });
-    };
-
-    if (isFocused) {
-      hapticLater();
-      const root = TAB_STACK_ROOT[key];
-      dispatchToTabNavigator(
-        CommonActions.navigate({
-          name: key,
-          params: { screen: root, params: {} },
-        }),
-      );
-      return;
-    }
-
-    const event = nav.emit({
-      type: 'tabPress',
-      target: route.key,
-      canPreventDefault: true,
-    });
-    if (!event.defaultPrevented) {
-      dispatchToTabNavigator(CommonActions.navigate(route));
-    }
-    hapticLater();
-  }, []);
-
-  const pressByKey = useMemo(() => {
-    const out = {} as Record<TabKey, () => void>;
-    for (const k of items) {
-      out[k] = () => onTabPress(k);
-    }
-    return out;
-  }, [items, onTabPress]);
-
-  const bottomInset = Math.max(insetsProp?.bottom ?? 0, 0);
-
-  const dockBorder =
-    scheme === 'dark' ? 'rgba(149, 211, 186, 0.12)' : 'rgba(0, 53, 39, 0.08)';
-
+  const { scheme } = useThemePalette();
+  // Only the reader can have a paper color independent of the app.
+  const tab = state.routes[state.index];
+  const reading =
+    tab.name === 'QuranTab' &&
+    getFocusedRouteNameFromRoute(tab) === 'SurahReader';
+  const paper = useQuranProgressStore(st =>
+    reading ? st.surahReaderTheme ?? scheme : null,
+  );
+  const { night, quiet } = useHomeDock();
+  const palette =
+    palettes[
+      tab.name === 'HomeTab' && night
+        ? 'dark'
+        : paper === 'sepia'
+        ? 'light'
+        : paper ?? scheme
+    ];
+  const reduced = useReducedMotion();
+  const home = state.routes[state.index].name === 'HomeTab';
+  const arrival = useHomeArrival(0.53, 1, 15);
+  const selected = useSharedValue(state.index);
+  const width = useSharedValue(0);
+  const count = state.routes.length;
+  useLayoutEffect(() => {
+    selected.value = reduced
+      ? state.index
+      : withTiming(state.index, {
+          duration: 215,
+          easing: Easing.out(Easing.cubic),
+        });
+  }, [reduced, selected, state.index]);
+  const slide = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: (direction * selected.value * width.value) / count },
+    ],
+  }));
+  const hidden = home && quiet;
+  const glass = home && supportsGlass;
+  const { tint } = palette;
+  const backgroundColor = glass ? 'transparent' : tint;
   return (
-    <View
-      pointerEvents="box-none"
+    <Animated.View
+      pointerEvents={hidden ? 'none' : 'box-none'}
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       style={[
-        styles.dock,
-        IS_ANDROID ? styles.dockAndroid : null,
+        s.host,
+        home && arrival,
+        paper && { backgroundColor: getSurahReaderColors(paper).paper },
         {
-          backgroundColor: palette.surface,
-          borderColor: dockBorder,
-          paddingBottom: bottomInset + 10,
-          borderTopLeftRadius: DOCK_TOP_RADIUS,
-          borderTopRightRadius: DOCK_TOP_RADIUS,
-          shadowColor: palette.primary,
+          height: tabBarHeight(insets.bottom),
+          paddingHorizontal: Math.max(14, insets.left, insets.right),
         },
       ]}
     >
-      <View style={styles.row}>
-        {items.map(key => {
-          const spec = TAB_SPECS[key];
-          const isFocused = activeRouteName === key;
-
-          return (
-            <TabItem
-              key={key}
-              spec={spec}
-              isFocused={isFocused}
-              onPress={pressByKey[key]}
-              palette={palette}
+      <Animated.View
+        style={[
+          s.dock,
+          { opacity: Number(!hidden) },
+          !reduced && dockTransition,
+          {
+            borderColor: palette.border,
+            backgroundColor,
+          },
+        ]}
+      >
+        {glass && (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <LiquidGlassView
+              glassType="regular"
+              glassTintColor={tint}
+              glassOpacity={0.3}
+              isInteractive={false}
+              reducedTransparencyFallbackColor={tint}
+              style={s.glass}
             />
-          );
-        })}
-      </View>
-    </View>
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: palette.veil },
+              ]}
+            />
+          </View>
+        )}
+        <View
+          style={s.row}
+          onLayout={event => {
+            width.value = event.nativeEvent.layout.width;
+          }}
+        >
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              s.indicator,
+              {
+                width: `${100 / count}%`,
+                backgroundColor: palette.indicator,
+              },
+              slide,
+            ]}
+          />
+          {state.routes.map((route, index) => {
+            const focused = index === state.index;
+            const Icon = icons[route.name as keyof MainTabParamList];
+            const { options } = descriptors[route.key];
+            const label = options.title ?? route.name;
+            const color = focused ? palette.active : palette.inactive;
+            return (
+              <Pressable
+                key={route.key}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: focused }}
+                accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
+                testID={options.tabBarButtonTestID}
+                onLongPress={() =>
+                  navigation.emit({ type: 'tabLongPress', target: route.key })
+                }
+                onPress={() => {
+                  const event = navigation.emit({
+                    type: 'tabPress',
+                    target: route.key,
+                    canPreventDefault: true,
+                  });
+                  if (!focused && !event.defaultPrevented) {
+                    hapticLight();
+                    navigation.dispatch({
+                      ...CommonActions.navigate(route.name, route.params),
+                      target: state.key,
+                    });
+                  }
+                }}
+                style={({ pressed }) => [s.tab, pressed && s.pressed]}
+              >
+                <TabIcon Icon={Icon} color={color} focused={focused} />
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  maxFontSizeMultiplier={1.3}
+                  style={[s.label, { color }]}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Animated.View>
+    </Animated.View>
   );
 }
-
-const styles = StyleSheet.create({
+const dockTransition = {
+  transitionProperty: ['opacity' as const, 'backgroundColor' as const],
+  transitionDuration: 230,
+};
+const s = StyleSheet.create({
+  host: {
+    paddingTop: topGap,
+    alignItems: 'center',
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+  },
+  glass: { ...StyleSheet.absoluteFill, borderRadius: 40 },
   dock: {
     width: '100%',
-    paddingHorizontal: 4,
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: -4 },
-    elevation: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    maxWidth: 560,
+    height: dockHeight,
+    overflow: 'hidden',
+    borderRadius: 40,
+    borderWidth: 1,
+    padding: 4,
+    ...Platform.select({
+      android: { elevation: 5, shadowColor: '#143E31' },
+      default: { boxShadow: '0 4px 22px rgba(3,36,28,0.17)' },
+    }),
   },
-  dockAndroid: {
-    elevation: 4,
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
+  row: { flexDirection: 'row', flex: 1 },
+  indicator: {
+    position: 'absolute',
+    start: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: 34,
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    minHeight: 52,
-  },
-  itemFlex: {
+  tab: {
     flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-  },
-  itemAnimatedWrap: {
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-  pressableFill: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: '100%',
-  },
-  tabSlot: {
-    width: '100%',
-    minHeight: 64,
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-  layerBottom: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-  inactiveColumn: {
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    paddingVertical: 4,
-    gap: 4,
-    opacity: 0.72,
-  },
-  activeBubble: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: 58,
-    minHeight: 58,
-    paddingHorizontal: 8,
+    gap: 3,
     paddingVertical: 6,
-    borderRadius: 999,
-    gap: 2,
   },
-  activeBubbleShadowIos: {
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
-  activeBubbleShadowAndroid: {
-    elevation: 2,
-    shadowOpacity: 0,
-  },
-  labelInactive: {
-    fontFamily: fontFamilies.body,
-    fontSize: 9,
-    fontWeight: '600',
-    textAlign: 'center',
-    letterSpacing: 0.35,
-    maxWidth: '100%',
-    paddingHorizontal: 1,
-  },
-  labelActive: {
-    fontFamily: fontFamilies.body,
-    fontSize: 8,
-    fontWeight: '700',
-    textAlign: 'center',
-    letterSpacing: 0.4,
-    marginTop: 1,
-    maxWidth: 56,
-  },
+  label: { ...getFontConfig(fontFamilies.body, '700'), fontSize: 11 },
+  pressed: { opacity: 0.62 },
 });

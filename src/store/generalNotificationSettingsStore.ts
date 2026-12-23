@@ -31,7 +31,7 @@ type State = {
 export const useGeneralNotificationSettingsStore = create<State>()(
   persist(
     set => ({
-      streakReminderEnabled: true,
+      streakReminderEnabled: false,
       quranReminderEnabled: false,
       quranReminderHour: 20,
       quranReminderMinute: 0,

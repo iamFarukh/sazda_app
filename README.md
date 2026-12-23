@@ -1,107 +1,44 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# Sazda
 
-# Getting Started
+Sazda is a React Native app for prayer times, Quran reading, Qibla and daily worship. The Android and iOS projects share TypeScript code under `src/`.
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+## Local setup
 
-## Step 1: Start Metro
+1. Follow the [React Native environment instructions](https://reactnative.dev/docs/set-up-your-environment). Select Node 24 with `nvm use` and run `npm ci`. The postinstall step applies the versioned fixes in [patches](patches).
+2. On a new checkout, copy `.env.example` to `.env` if no local copy exists. Fill in the Firebase and Google client settings for the project. Keep personal configuration local.
+3. For Android use JDK 17, SDK platform 37, Build Tools 37.0.0 and NDK 28.2.13676358. For iOS install Xcode, run `bundle install` at the root, then run `bundle exec pod install` inside `ios/`.
+4. Start Metro with `npm start`. In another terminal run `npm run android` or `npm run ios`. Rebuild the native app after changing native dependencies or Reanimated static flags.
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+## Project layout
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+| Directory | Responsibility |
+| --- | --- |
+| [src/app](src/app) | App providers and startup dependencies |
+| [src/navigation](src/navigation) | Auth flow, five main tabs and their native stacks |
+| [src/screens](src/screens) | Auth, onboarding, Home, Quran, Tools and Profile, including screen-specific UI |
+| [src/components](src/components) | Shared atoms, molecules and organisms |
+| [src/features](src/features) | Prayer calculation, timing cache, widgets and zakat domain logic |
+| [src/services](src/services) | API clients, local storage, location, notifications, Firebase sync, Quran, offline downloads and Mushaf |
+| [src/store](src/store) | Zustand stores and account scope |
+| [src/hooks](src/hooks) and [src/utils](src/utils) | Shared React hooks and reusable helpers |
+| [src/theme](src/theme) and [src/assets](src/assets) | Design tokens, fonts and in-app images |
+| [src/types](src/types), [src/config](src/config), [src/constants](src/constants) and [src/data](src/data) | Declarations, public configuration, constants and bundled data |
+| [assets](assets) | Native launch assets and adhan sounds |
+| [android](android) and [ios](ios) | Native build targets, platform integrations and widgets |
+| [firebase](firebase) | Firestore rules referenced by firebase.json |
+| [__tests__](__tests__) and [__mocks__](__mocks__) | Tests grouped by app, auth, Home, prayer, Quran and Tools, plus shared mocks |
+| [docs](docs) | Historical analysis and design references, including Stitch exports and app icon drafts |
+| [.agents/skills/sazda-app](.agents/skills/sazda-app/SKILL.md) | Project workflow, design guidance, device profiling and handoff |
 
-```sh
-# Using npm
-npm start
+Keep a screen's private components and helpers near that screen. Promote reusable UI into shared components, isolate platform and network calls in the corresponding service folder, and put domain rules in features or shared utilities. Add regression tests under the matching test area.
 
-# OR using Yarn
-yarn start
-```
-
-## Step 2: Build and run your app
-
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
-
-### Android
-
-```sh
-# Using npm
-npm run android
-
-# OR using Yarn
-yarn android
-```
-
-### iOS
-
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
-
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
+## Verification
 
 ```sh
-bundle install
+npx tsc --noEmit
+npm run lint
+npm test -- --runInBand --watchman=false
+git diff --check
 ```
 
-Then, and every time you update your native dependencies, run:
-
-```sh
-bundle exec pod install
-```
-
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
-
-```sh
-# Using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
-```
-
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
-
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
-
-## Step 3: Modify your app
-
-Now that you have successfully run the app, let's make changes!
-
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
-
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
-
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
-
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Sazda app structure
-
-- **Node:** use `nvm use` (see `.nvmrc` → Node 23) before `npm install` / `npm start`.
-- **`src/theme`:** colors, spacing, typography (Manrope + Plus Jakarta Sans — add fonts under `src/assets/fonts/`).
-- **`src/navigation`:** `RootNavigator` → auth stack or **5 bottom tabs**, each tab has its own **native stack** for drill-down screens later.
-- **`src/services`:** React Query client, `axios` `api`, `createMMKV` storage.
-- **`src/store`:** Zustand (`authStore` — guest sign-in stub).
-- **`src/features/*`:** feature-specific UI/logic (empty stubs for now).
-- **Native deps:** Reanimated 4 needs `react-native-worklets`; MMKV 4 needs `react-native-nitro-modules` (already in `package.json`). After new native packages: `cd ios && pod install`.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+For a standalone Android performance build on a single connected test phone, use `npm run android:perf`. The release variant uses the local debug signing key and is for testing only. See the [device workflow](.agents/skills/sazda-app/references/performance.md) and [latest findings](.agents/skills/sazda-app/references/handoff.md) before comparing measurements.

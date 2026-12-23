@@ -34,3 +34,13 @@ export const JUZ_START: readonly { juz: number; surah: number; ayah: number }[] 
   { juz: 29, surah: 67, ayah: 1 },
   { juz: 30, surah: 78, ayah: 1 },
 ] as const;
+
+export function juzForAyah(surah: number, ayah: number): number {
+  for (let i = JUZ_START.length - 1; i >= 0; i--) {
+    const start = JUZ_START[i];
+    if (surah > start.surah || (surah === start.surah && ayah >= start.ayah)) {
+      return start.juz;
+    }
+  }
+  return 1;
+}

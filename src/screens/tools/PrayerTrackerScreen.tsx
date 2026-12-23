@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Linking,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import dayjs from 'dayjs';
 import { useFocusEffect } from '@react-navigation/native';
-import { Bell, CalendarDays, Check, ChevronRight, Flame, ListChecks, X } from 'lucide-react-native';
+import { CalendarDays, Check, ChevronRight, Flame, ListChecks, X } from 'lucide-react-native';
 import { MonthCalendarModal } from '../../components/molecules/MonthCalendarModal/MonthCalendarModal';
 import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
 import { ToolsSubheader } from '../../components/molecules/ToolsSubheader/ToolsSubheader';
@@ -24,13 +21,7 @@ import {
   usePrayerTrackerStore,
 } from '../../store/prayerTrackerStore';
 import { useAuthStore } from '../../store/authStore';
-import { pullAndMergePrayer, setPrayerSyncUser } from '../../services/prayerTrackerCloudSync';
-import {
-  cancelAllAdhanReminders,
-  requestNotificationPermission,
-  rescheduleAdhanReminders,
-} from '../../services/prayerReminders';
-import { useAdhanSettingsStore } from '../../store/adhanSettingsStore';
+import { pullAndMergePrayer, setPrayerSyncUser } from '../../services/firebase/prayerTrackerCloudSync';
 import { radius } from '../../theme/radius';
 import type { AppPalette } from '../../theme/useThemePalette';
 import type { ResolvedScheme } from '../../theme/useThemePalette';
@@ -81,9 +72,7 @@ export function PrayerTrackerScreen() {
   const markPrayer = usePrayerTrackerStore(s => s.markPrayer);
   const resetDay = usePrayerTrackerStore(s => s.resetDay);
 
-  const masterEnabled = useAdhanSettingsStore(s => s.masterEnabled);
-
-  const { todayTimings, coords, prayerLoading } = usePrayerTimesHome();
+  const { todayTimings, coords } = usePrayerTimesHome();
 
   const selectedLog = byDay[selectedKey];
   const progress = countTodayProgress(selectedLog);
@@ -140,29 +129,12 @@ export function PrayerTrackerScreen() {
     return getSuggestedLogPrayer(new Date(), todayTimings);
   }, [todayTimings, selectedKey, todayKey]);
 
-  const syncReminders = useCallback(async () => {
-    try {
-      if (!todayTimings || !masterEnabled) {
-        await cancelAllAdhanReminders();
-        return;
-      }
-      await rescheduleAdhanReminders(todayTimings);
-    } catch {
-      /* native module / permission */
-    }
-  }, [todayTimings, masterEnabled]);
-
   useFocusEffect(
     useCallback(() => {
       setPrayerSyncUser(uid);
       if (uid) void pullAndMergePrayer(uid);
-      syncReminders();
-    }, [syncReminders, uid]),
+    }, [uid]),
   );
-
-  useEffect(() => {
-    syncReminders();
-  }, [syncReminders]);
 
   const onMark = (prayer: FiveDailyPrayer, status: PrayerMark) => {
     const cur = selectedLog?.[prayer];
@@ -191,30 +163,6 @@ export function PrayerTrackerScreen() {
       ],
       { variant: 'confirmation' }
     );
-  };
-
-  const onMasterToggle = async (value: boolean) => {
-    if (value) {
-      const ok = await requestNotificationPermission();
-      if (!ok) {
-        AppAlert.show(
-          'Notifications off',
-          'Allow notifications for Sazda in system settings to get salah reminders.',
-          [
-            { text: 'Not now', style: 'cancel' },
-            {
-              text: 'Open settings',
-              onPress: () => Linking.openSettings(),
-            },
-          ],
-          { variant: 'info' }
-        );
-        return;
-      }
-    }
-    if (!value) {
-      await cancelAllAdhanReminders();
-    }
   };
 
   const yesterdayKey = dayjs(todayKey).subtract(1, 'day').format('YYYY-MM-DD');

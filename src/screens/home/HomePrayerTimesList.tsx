@@ -1,245 +1,374 @@
-import { memo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { Bell, BellOff, Calculator, Mic, Sunrise } from 'lucide-react-native';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
+import { memo, useEffect, useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import Animated, {
+  ZoomIn,
+  useReducedMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  Easing,
+} from 'react-native-reanimated';
+import {
+  ChevronRight,
+  SlidersHorizontal,
+  CloudSun,
+  MoonStar,
+  Sun,
+  Sunrise,
+  Sunset,
+  CloudMoon,
+  Check,
+} from 'lucide-react-native';
+import {
+  FIVE_DAILY_PRAYERS,
+  usePrayerTrackerStore,
+} from '../../store/prayerTrackerStore';
+import { dayjs } from '../../utils/dayjs';
+import { PrayerAction } from './PrayerAction';
+import type { MainTabParamList } from '../../navigation/types';
 import type { PrayerTimingsDay } from '../../services/prayerTimesApi';
-import { radius } from '../../theme/radius';
-import { spacing } from '../../theme/spacing';
-import type { AppPalette } from '../../theme/useThemePalette';
-import type { ResolvedScheme } from '../../theme/useThemePalette';
-import { formatHhmmTo12h } from '../../utils/prayerTimesDisplay';
-import type { DailyPrayerName } from '../../utils/prayerSchedule';
+import { useAdhanSettingsStore } from '../../store/adhanSettingsStore';
+import { usePrayerReminderStore } from '../../store/prayerReminderStore';
+import { getBuiltinAdhanDisplayName } from '../../constants/adhanBuiltInSounds';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
 import { prayerDisplayLabel } from '../../utils/prayerDisplayLabel';
+import { formatHhmmTo12h } from '../../utils/prayerTimesDisplay';
+import { useHomeTheme } from './homeTheme';
 
-const FIVE: DailyPrayerName[] = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+import { hapticLight } from '../../utils/appHaptics';
+import {
+  parseTimeOnLocalDay,
+  type DailyPrayerName,
+} from '../../utils/prayerSchedule';
+import { MotionPressable } from '../../components/atoms/MotionPressable';
+
+const prayers = [
+  ['Fajr', CloudMoon],
+  ['Dhuhr', Sun],
+  ['Asr', CloudSun],
+  ['Maghrib', Sunset],
+  ['Isha', MoonStar],
+] as const;
 
 type Props = {
+  compact?: boolean;
+  dateKey: string;
+  onSettings: () => void;
+  selected?: keyof PrayerTimingsDay;
+  previousIshaUntil?: number;
   timings: PrayerTimingsDay;
-  /** Current obligatory window from `computePrayerHeroState` — highlights that row. */
-  activeSalah: DailyPrayerName | null;
-  palette: AppPalette;
-  scheme: ResolvedScheme;
+  preview?: DailyPrayerName;
+  onPreview: (prayer: DailyPrayerName | null) => void;
+  active: keyof PrayerTimingsDay | null;
 };
 
-function HomePrayerTimesListInner({ timings, activeSalah, palette: c, scheme }: Props) {
-  const styles = createListStyles(c, scheme);
-
-  return (
-    <View style={styles.wrap}>
-      <SazdaText variant="titleSm" color="primary" style={styles.sectionTitle}>
-        Today&apos;s times
-      </SazdaText>
-
-      {/* Sunrise utility row — matches Stitch */}
-      <View style={styles.sunRow}>
-        <View style={styles.sunLeft}>
-          <View style={styles.sunIcon}>
-            <Sunrise size={20} color={c.secondary} strokeWidth={2} />
-          </View>
-          <View>
-            <SazdaText variant="titleSm" color="primary">
-              Sunrise
-            </SazdaText>
-            <SazdaText variant="caption" color="onSurfaceVariant" style={styles.sunSub}>
-              {formatHhmmTo12h(timings.Sunrise)}
-            </SazdaText>
-          </View>
-        </View>
-        <Pressable
-          hitSlop={12}
-          style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-          accessibilityLabel="Sunrise reminder (coming soon)">
-          <BellOff size={22} color={c.outline} strokeWidth={2} />
-        </Pressable>
-      </View>
-
-      <View style={styles.prayerBlock}>
-        {FIVE.map(name => (
-          <PrayerRow
-            key={name}
-            name={name}
-            time={formatHhmmTo12h(timings[name])}
-            active={activeSalah === name}
-            styles={styles}
-            colors={c}
-          />
-        ))}
-      </View>
-
-      <View style={styles.bentoRow}>
-        <View style={styles.bentoCard}>
-          <Mic size={22} color={c.secondary} strokeWidth={2} />
-          <View style={styles.bentoText}>
-            <SazdaText variant="label" color="onSurfaceVariant" style={styles.bentoKicker}>
-              Adhan voice
-            </SazdaText>
-            <SazdaText variant="titleSm" color="primary" numberOfLines={1}>
-              App default
-            </SazdaText>
-          </View>
-        </View>
-        <View style={styles.bentoCard}>
-          <Calculator size={22} color={c.secondary} strokeWidth={2} />
-          <View style={styles.bentoText}>
-            <SazdaText variant="label" color="onSurfaceVariant" style={styles.bentoKicker}>
-              Method
-            </SazdaText>
-            <SazdaText variant="titleSm" color="primary" numberOfLines={1}>
-              ISNA
-            </SazdaText>
-          </View>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-export const HomePrayerTimesList = memo(HomePrayerTimesListInner);
-
-type RowStyles = ReturnType<typeof createListStyles>;
-
-function PrayerRow({
-  name,
-  time,
+export const HomePrayerTimesList = memo(function HomePrayerTimesListView({
+  compact,
+  dateKey,
+  previousIshaUntil,
+  onSettings,
+  selected,
+  timings,
   active,
-  styles,
-  colors: c,
-}: {
-  name: DailyPrayerName;
-  time: string;
-  active: boolean;
-  styles: RowStyles;
-  colors: AppPalette;
-}) {
-  const onCard = active ? 'onPrimaryContainer' : 'primary';
-  const timeColor = active ? 'onPrimaryContainer' : 'onSurfaceVariant';
+  preview,
+  onPreview,
+}: Props) {
+  const reduced = useReducedMotion();
+  const c = useHomeTheme();
+  const [edit, setEdit] = useState<DailyPrayerName | null>(null);
+  useEffect(() => {
+    setEdit(null);
+  }, [active]);
+  const target = prayers.findIndex(([n]) => n === (preview ?? selected));
+  const index = useSharedValue(Math.max(0, target));
+  const widthOfGroup = useSharedValue(0);
+  useEffect(() => {
+    if (target >= 0)
+      index.value = reduced
+        ? target
+        : withTiming(target, {
+            duration: 390,
+            easing: Easing.bezier(0.25, 0.8, 0.18, 1),
+          });
+  }, [target, reduced, index]);
+  const highlight = useAnimatedStyle(() => ({
+
+    transform: [{ translateX: (widthOfGroup.value * index.value) / 5 }],
+  }));
+  const tabs = useNavigation().getParent<NavigationProp<MainTabParamList>>();
+  const log = usePrayerTrackerStore(s => s.byDay[dateKey]);
+  const count = FIVE_DAILY_PRAYERS.filter(
+    name => log?.[name] === 'prayed',
+  ).length;
+  const currentPrayer =
+    edit ?? FIVE_DAILY_PRAYERS.find(name => name === active);
+  const openTracker = () =>
+    tabs?.navigate('ToolsTab', { screen: 'PrayerTracker', initial: false });
+  const master = useAdhanSettingsStore(s => s.masterEnabled);
+  const sounds = useAdhanSettingsStore(s => s.byPrayer);
+  const custom = useAdhanSettingsStore(s => s.customSounds);
+  const enabled = usePrayerReminderStore(s => s.byPrayer);
+  const { width, height, fontScale } = useWindowDimensions();
+  const small = compact || height < 720;
+  const rows = width < 320 || fontScale > 1.16;
   return (
-    <View style={[styles.prayerRow, active && styles.prayerRowActive]}>
-      <View style={styles.prayerRowLeft}>
-        <SazdaText variant="headlineMedium" color={onCard} style={styles.prayerName}>
-          {prayerDisplayLabel(name)}
-        </SazdaText>
-        <SazdaText variant="bodyMedium" color={timeColor} style={[styles.prayerTime, active && styles.prayerTimeActive]}>
-          {time}
-        </SazdaText>
+    <View style={s.schedule}>
+      <View style={s.heading}>
+        <Text accessibilityRole="header" style={[s.title, { color: c.ink }]}>
+          Today’s prayers
+        </Text>
+        <MotionPressable
+          accessibilityRole="button"
+          accessibilityLabel={`Prayer tracker, ${count} of 5 prayers marked as prayed today`}
+          onPress={openTracker}
+          style={s.track}
+        >
+          <Text style={[s.trackText, { color: c.accent }]}>
+            {count ? `${count} of 5 prayed` : 'Tracker'}
+          </Text>
+          <ChevronRight size={16} color={c.accent} strokeWidth={2.4} />
+        </MotionPressable>
       </View>
-      <View style={styles.prayerRowRight}>
-        {active ? (
-          <View style={[styles.activePill, { backgroundColor: c.secondaryContainer }]}>
-            <SazdaText variant="label" color="onSecondaryContainer" style={styles.activePillText}>
-              Active
-            </SazdaText>
-          </View>
-        ) : null}
-        <Pressable
-          hitSlop={12}
-          style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-          accessibilityLabel={`Reminder for ${prayerDisplayLabel(name)} (coming soon)`}>
-          <Bell
-            size={22}
-            color={active ? c.secondaryContainer : c.outline}
-            strokeWidth={2}
+      <View
+        style={!rows && s.group}
+        onLayout={e => {
+          widthOfGroup.value = e.nativeEvent.layout.width;
+        }}
+      >
+        {!rows && target >= 0 && (
+          <Animated.View
+            pointerEvents="none"
+            style={[s.highlight, { backgroundColor: c.soft }, highlight]}
           />
-        </Pressable>
+        )}
+        {prayers.map(([name, Icon]) => {
+          const current = (preview ?? selected) === name;
+          const started =
+            Date.now() >=
+            parseTimeOnLocalDay(timings[name], new Date()).getTime();
+          const prayed = log?.[name] === 'prayed';
+          const label = prayerDisplayLabel(name);
+          const color = current ? c.accent : c.ink;
+          const periodColor = current ? c.accent : c.muted;
+          const setting = sounds[name];
+          const isEnabled = master && enabled[name];
+          const audible = isEnabled && setting?.volumeMode !== 'SILENT';
+
+          const description =
+            !isEnabled || !setting
+              ? 'Off'
+              : !audible
+              ? 'Silent'
+              : getBuiltinAdhanDisplayName(setting.soundId) ??
+                custom.find(item => item.id === setting.soundId)?.name ??
+                'Custom sound';
+          const time = formatHhmmTo12h(timings[name]);
+          const [clock, period] = time.split(/\s+(?=[ap]m$)/i);
+          return (
+            <Pressable
+              key={name}
+              accessibilityRole="button"
+              accessibilityLabel={`${label}, ${time}${
+                active === name ? ', current prayer' : ''
+              }${prayed ? ', prayed' : ''}. Adhan ${description}`}
+              accessibilityHint={
+                started
+                  ? 'Tap to show prayer logging options or hold to preview'
+                  : 'Tap for Adhan settings or hold to preview today’s prayer time'
+              }
+              delayLongPress={300}
+              onLongPress={() => {
+                hapticLight();
+                onPreview(name);
+              }}
+              onPressOut={() => onPreview(null)}
+              onPress={() =>
+                started
+                  ? setEdit(edit === name ? null : name)
+                  : tabs?.navigate('ProfileTab', {
+                      screen: 'AdhanSettings',
+                      initial: false,
+                    })
+              }
+              style={({ pressed }) => [
+                s.cell,
+                rows ? s.row : s.column,
+                small && !rows && s.small,
+                pressed && !preview && s.pressed,
+              ]}
+            >
+              {current && rows && (
+                <View style={[s.active, { backgroundColor: c.soft }]} />
+              )}
+              {prayed ? (
+                <Animated.View
+                  entering={reduced ? undefined : ZoomIn.duration(265)}
+                  style={[s.checked, { backgroundColor: c.accent }]}
+                >
+                  <Check size={14} strokeWidth={3} color={c.surface} />
+                </Animated.View>
+              ) : (
+                <Icon
+                  size={22}
+                  color={current ? c.accent : c.muted}
+                  strokeWidth={current ? 2 : 1.6}
+                />
+              )}
+              <Text
+                adjustsFontSizeToFit
+                numberOfLines={1}
+                style={[s.label, rows && s.rowLabel, { color: periodColor }]}
+              >
+                {label}
+              </Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[s.time, { color }]}
+              >
+                {rows ? time : clock}
+              </Text>
+              {!rows && period && (
+                <Text style={[s.period, { color: periodColor }]}>{period}</Text>
+              )}
+            </Pressable>
+          );
+        })}
+      </View>
+      <View
+        style={[s.footer, small && s.smallFooter, { borderTopColor: c.line }]}
+      >
+        <View style={s.sunrise}>
+          <Sunrise size={17} color={c.accent} />
+          <Text style={[s.info, { color: c.muted }]}>
+            Sunrise {formatHhmmTo12h(timings.Sunrise)}
+          </Text>
+        </View>
+        {preview ? (
+          <Text style={[s.info, { color: c.muted }]}>
+            {prayerDisplayLabel(preview)} · Today
+          </Text>
+        ) : currentPrayer ? (
+          <PrayerAction
+            dateKey={dateKey}
+            prayer={currentPrayer}
+            onTracker={openTracker}
+          />
+        ) : previousIshaUntil ? (
+          <PrayerAction
+            dateKey={dayjs(dateKey).subtract(1, 'day').format('YYYY-MM-DD')}
+            prayer="Isha"
+            previousIshaUntil={previousIshaUntil}
+            onTracker={openTracker}
+          />
+        ) : (
+          <MotionPressable
+            accessibilityLabel="Prayer settings"
+            style={s.track}
+            onPress={onSettings}
+          >
+            <SlidersHorizontal size={16} color={c.accent} />
+            <Text style={[s.info, { color: c.accent }]}> Prayer settings</Text>
+            <ChevronRight size={15} color={c.accent} />
+          </MotionPressable>
+        )}
       </View>
     </View>
   );
-}
+});
 
-function createListStyles(c: AppPalette, scheme: ResolvedScheme) {
-  const activeBg = c.primaryContainer;
-  const hairline = scheme === 'dark' ? 'rgba(142,207,178,0.12)' : 'rgba(0, 53, 39, 0.06)';
-  return StyleSheet.create({
-    wrap: {
-      gap: spacing.md,
-      marginBottom: spacing.lg,
-    },
-    sectionTitle: {
-      marginBottom: spacing.xs,
-      letterSpacing: -0.3,
-    },
-    sunRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      padding: spacing.lg,
-      borderRadius: radius.md,
-      backgroundColor: c.surfaceContainerLow,
-      borderWidth: 1,
-      borderColor: hairline,
-    },
-    sunLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-    sunIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: radius.full,
-      backgroundColor: c.surfaceContainerHighest,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    sunSub: { marginTop: 2, fontWeight: '600', letterSpacing: 0.5 },
-    prayerBlock: { gap: spacing.sm + 2 },
-    prayerRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingVertical: spacing.lg,
-      paddingHorizontal: spacing.lg,
-      borderRadius: radius.md,
-      backgroundColor: c.surfaceContainerLow,
-      borderWidth: 1,
-      borderColor: hairline,
-    },
-    prayerRowActive: {
-      backgroundColor: activeBg,
-      borderColor: scheme === 'dark' ? 'rgba(142,207,178,0.25)' : 'rgba(6, 78, 59, 0.2)',
-      transform: [{ scale: 1.02 }],
-      shadowColor: scheme === 'dark' ? '#000' : 'rgba(6, 78, 59, 0.2)',
-      shadowOpacity: 0.35,
-      shadowRadius: 16,
-      shadowOffset: { width: 0, height: 8 },
-      elevation: 6,
-    },
-    prayerRowLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.md,
-      flex: 1,
-      minWidth: 0,
-    },
-    prayerName: {
-      fontSize: 20,
-      fontWeight: '800',
-      minWidth: 88,
-    },
-    prayerTime: { fontSize: 17 },
-    prayerTimeActive: { fontWeight: '700', opacity: 0.95 },
-    prayerRowRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-    activePill: {
-      paddingHorizontal: spacing.sm + 2,
-      paddingVertical: 6,
-      borderRadius: radius.full,
-    },
-    activePillText: {
-      fontSize: 9,
-      letterSpacing: 1.2,
-    },
-    iconBtn: { padding: spacing.xs },
-    pressed: { opacity: 0.75 },
-    bentoRow: {
-      flexDirection: 'row',
-      gap: spacing.md,
-      marginTop: spacing.sm,
-    },
-    bentoCard: {
-      flex: 1,
-      minWidth: 0,
-      backgroundColor: c.surfaceContainerHighest,
-      borderRadius: radius.md,
-      padding: spacing.lg,
-      gap: spacing.sm,
-    },
-    bentoText: { gap: 4 },
-    bentoKicker: { opacity: 0.85 },
-  });
-}
+const s = StyleSheet.create({
+  schedule: { paddingBottom: 3 },
+  heading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    flexWrap: 'wrap',
+    marginBottom: 5,
+  },
+  title: {
+    ...getFontConfig(fontFamilies.arabic, '700'),
+    fontSize: 28,
+    includeFontPadding: false,
+    letterSpacing: -0.55,
+  },
+  track: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 46 },
+  trackText: { ...getFontConfig(fontFamilies.body, '700'), fontSize: 13 },
+  group: { flexDirection: 'row' },
+  highlight: {
+    width:'20%',
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 20,
+  },
+  cell: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 9,
+  },
+  small: { paddingVertical: 8, gap: 3 },
+  column: { flex: 1 },
+  row: { flexDirection: 'row', gap: 12, paddingHorizontal: 12 },
+  checked: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  active: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: 20,
+    borderColor: '#FFDA9657',
+    borderWidth: 1,
+  },
+  label: {
+    ...getFontConfig(fontFamilies.body, '600'),
+    fontSize: 13,
+    marginTop: 2,
+    maxWidth: '100%',
+  },
+  rowLabel: { flex: 1, fontSize: 15 },
+  time: {
+    ...getFontConfig(fontFamilies.headline, '700'),
+    fontSize: 19,
+    letterSpacing: -0.3,
+    maxWidth: '100%',
+  },
+  period: {
+    ...getFontConfig(fontFamilies.body, '600'),
+    fontSize: 11,
+    marginTop: -4,
+  },
+  pressed: { opacity: 0.6 },
+  smallFooter: { paddingVertical: 4, marginTop: 7, minHeight: 50 },
+  footer: {
+    marginTop: 10,
+    paddingHorizontal: 5,
+    paddingVertical: 4,
+    minHeight: 55,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  sunrise: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  info: {
+    maxWidth: '100%',
+    ...getFontConfig(fontFamilies.body, '600'),
+    fontSize: 13,
+  },
+});

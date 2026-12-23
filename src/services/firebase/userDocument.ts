@@ -18,11 +18,8 @@ export type FirestoreUserDoc = {
   /** Profile card / tools — synced with local profileStore when signed in. */
   tagline?: string | null;
   featuredDua?: string | null;
-  duasShared?: number;
   quran?: FirestoreQuranPayload;
 };
-
-const MAX_CLOUD_BOOKMARKS = 48;
 
 export function userDocRef(uid: string) {
   return doc(getFirebaseDb(), 'users', uid);
@@ -98,7 +95,6 @@ export async function writeUserProfileBasics(
 export type FirestoreProfileExtras = {
   tagline: string;
   featuredDua: string;
-  duasShared: number;
 };
 
 export async function writeUserProfileExtras(uid: string, extras: FirestoreProfileExtras): Promise<void> {
@@ -108,7 +104,6 @@ export async function writeUserProfileExtras(uid: string, extras: FirestoreProfi
     {
       tagline: extras.tagline,
       featuredDua: extras.featuredDua,
-      duasShared: extras.duasShared,
       profileUpdatedAt: serverTimestamp(),
     },
     { merge: true },

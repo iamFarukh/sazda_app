@@ -36,10 +36,13 @@ export type PrayerHeroState = {
   /** Which row in the day list matches the countdown target (Fajr→Sunrise, etc.). */
   countdownTargetRow: keyof PrayerTimingsDay;
   /** Highlight row for the active obligatory window, if any. */
-  currentSalahRow: keyof PrayerTimingsDay | null;
+  currentSalahRow: DailyPrayerName | null;
   /** When the countdown hits zero. */
   nextPrayerAt: Date;
   countdownMs: number;
+  /** The sunrise waiting period can end well before the next prayer. */
+  waitRemainingMs?: number;
+  nextDay?: boolean;
   /** Extra line under the card (makruh / between prayers). */
   periodNote?: string;
   /** Night before Fajr: we could not load yesterday’s Isha — hide “current time” row. */
@@ -150,8 +153,9 @@ export function computePrayerHeroState(
       countdownTargetName: 'Dhuhr',
       countdownTargetRow: 'Dhuhr',
       currentSalahRow: null,
-      nextPrayerAt: makruhSunriseEnd,
-      countdownMs: makruhSunriseEnd.getTime() - now.getTime(),
+      nextPrayerAt: t.Dhuhr,
+      countdownMs: t.Dhuhr.getTime() - now.getTime(),
+      waitRemainingMs: makruhSunriseEnd.getTime() - now.getTime(),
     };
   }
 
@@ -237,6 +241,7 @@ export function computePrayerHeroState(
         countdownTargetRow: w.nextRow,
         currentSalahRow: w.name,
         nextPrayerAt: w.end,
+        nextDay: w.end === fajrTomorrow,
         countdownMs: w.end.getTime() - now.getTime(),
       };
     }
@@ -250,6 +255,7 @@ export function computePrayerHeroState(
     countdownTargetRow: 'Fajr',
     currentSalahRow: 'Isha',
     nextPrayerAt: fajrTomorrow,
+    nextDay: true,
     countdownMs: fajrTomorrow.getTime() - now.getTime(),
   };
 }

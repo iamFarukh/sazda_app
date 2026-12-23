@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { zustandStorage } from '../services/storage';
-import { scheduleTasbeehCloudSync } from '../services/tasbeehCloudSync';
+import { scheduleTasbeehCloudSync } from '../services/firebase/tasbeehCloudSync';
 import type { TasbeehRemoteLog } from '../services/firebase/tasbeehFirestore';
 
 export type TasbeehPhaseId = 'subhan' | 'hamd' | 'takbir';

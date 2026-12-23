@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { zustandStorage } from '../services/storage';
-import { FIVE_DAILY_PRAYERS, type FiveDailyPrayer } from './prayerTrackerStore';
+import type { FiveDailyPrayer } from './prayerTrackerStore';
 
 /** Minutes after Adhan notification before gentle follow-up (system sound only). */
 export const REMINDER_DELAY_OPTIONS = [5, 10, 15] as const;

@@ -6,9 +6,10 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { isFirebaseConfigured, isGoogleSignInConfigured } from '../config/firebasePublic';
 import { configureNativeGoogleSignIn } from '../services/configureNativeGoogleSignIn';
+import { sessionGuard } from '../services/accountScope';
 import { getFirebaseApp, getFirebaseAuth } from '../services/firebase/client';
 import { zustandStorage } from '../services/storage';
-import { useProfileStore } from './profileStore';
+import { switchAccount } from './accountStores';
 
 export type FirebaseUserSnapshot = {
   uid: string;
@@ -54,9 +55,11 @@ export const useAuthStore = create<AuthState>()(
       googleSignInError: null,
 
       signInAsGuest: () => {
-        if (!__DEV__) return;
+        if (!__DEV__ || get().needsCelebration || get().firebaseUser) return;
+        switchAccount(null);
         set({
           guestSession: true,
+          firebaseUser: null,
           needsCelebration: false,
           googleSignInError: null,
         });
@@ -64,7 +67,13 @@ export const useAuthStore = create<AuthState>()(
 
       completeGoogleCelebration: () => set({ needsCelebration: false }),
 
-      setAuthFromFirebaseListener: user => set({ firebaseUser: user }),
+      setAuthFromFirebaseListener: user => {
+        switchAccount(user?.uid ?? null);
+        set(state => ({
+          firebaseUser: user,
+          guestSession: user ? false : state.guestSession,
+        }));
+      },
 
       setAuthReady: v => set({ authReady: v }),
 
@@ -113,16 +122,24 @@ export const useAuthStore = create<AuthState>()(
       },
 
       signOut: async () => {
+        const uid = get().firebaseUser?.uid;
+        const departing = uid ? sessionGuard(uid) : null;
         try {
-          if (isFirebaseConfigured() && getFirebaseApp()) {
-            await GoogleSignin.signOut();
+          if (departing && isFirebaseConfigured() && getFirebaseApp()) {
+            try {
+              await GoogleSignin.signOut();
+            } catch {
+              // Firebase must sign out even when native Google sign-out fails.
+            }
+            if (!departing()) return;
             const auth = getFirebaseAuth();
             await firebaseSignOut(auth);
           }
         } catch {
           /* still clear local session */
         }
-        useProfileStore.getState().resetToGuestDefaults();
+        if (departing && !departing()) return;
+        switchAccount(null);
         set({
           guestSession: false,
           firebaseUser: null,

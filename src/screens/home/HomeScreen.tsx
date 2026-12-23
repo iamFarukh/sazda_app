@@ -1,870 +1,564 @@
+import { memo, useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import {
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
-import {
-  Pressable,
+  AppState,
   RefreshControl,
-  ScrollView,
+  Pressable,
+  BackHandler,
+  useWindowDimensions,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
 import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
+  LinearTransition,
   withTiming,
+  Easing,
+  useAnimatedScrollHandler,
+  useDerivedValue,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
 } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import {
-  BookOpen,
-  Compass,
-  Hash,
-  HandCoins,
-  ListChecks,
-  Quote,
-  Smile,
-  Frown,
-  Moon,
-} from 'lucide-react-native';
-import { TabLandingHeader } from '../../components/organisms/TabLandingHeader';
-import { Card } from '../../components/atoms/Card/Card';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
-import { radius } from '../../theme/radius';
-import type { AppPalette } from '../../theme/useThemePalette';
-import type { ResolvedScheme } from '../../theme/useThemePalette';
-import { useThemePalette } from '../../theme/useThemePalette';
-import { spacing } from '../../theme/spacing';
-import { useNavigateMainTab } from '../../navigation/useNavigateMainTab';
-import { useNavigateToToolsScreen } from '../../navigation/useNavigateToToolsScreen';
-import { fontFamilies, getFontConfig } from '../../theme/typography';
-import { usePrayerTimesHome } from '../../hooks/usePrayerTimesHome';
-import { usePrayerStreak } from '../../hooks/usePrayerStreak';
-import { usePrayerWidgetSnapshot } from '../../hooks/usePrayerWidgetSnapshot';
+  useNavigation,
+  useFocusEffect,
+  useScrollToTop,
+  type NavigationProp,
+} from '@react-navigation/native';
+import { Bell, ChevronDown } from 'lucide-react-native';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { HomeLocationBar } from '../../components/molecules/HomeLocationBar/HomeLocationBar';
 import { LocationSettingsSheet } from '../../components/molecules/LocationSettingsSheet/LocationSettingsSheet';
+import { usePrayerTimesHome } from '../../hooks/usePrayerTimesHome';
+import { usePrayerWidgetSnapshot } from '../../hooks/usePrayerWidgetSnapshot';
+import type { MainTabParamList } from '../../navigation/types';
 import { fetchGregorianToHijri } from '../../services/hijriCalendarApi';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
+import { hapticLight } from '../../utils/appHaptics';
 import { dayjs } from '../../utils/dayjs';
-import type { DailyPrayerName } from '../../utils/prayerSchedule';
 import {
-  createDualHeroStyles,
   HomePrayerHeroAnimated,
+  PrayerGuidance,
 } from './HomePrayerHeroAnimated';
 import { HomePrayerTimesList } from './HomePrayerTimesList';
-import { useProfileStore } from '../../store/profileStore';
-import { motionDurations } from '../../theme/motion';
-import { hapticLight } from '../../utils/appHaptics';
+import { ReadingResume } from './ReadingResume';
+import { DailyAyah } from './DailyAyah';
+import { MotionPressable } from '../../components/atoms/MotionPressable';
+import { FocusedStatusBar } from '../../components/atoms/FocusedStatusBar';
+import { usePrayerTrackerStore } from '../../store/prayerTrackerStore';
+import { headerClearance } from './homeHeaderMotion';
+import { homePrayerFocus } from './homePrayerFocus';
+import { useHomeArrival } from '../../navigation/HomeArrival';
+import { phase } from '../onboarding/journeyMotion';
+import { motion } from '../../theme/motion';
+import { formatHhmmTo12h } from '../../utils/prayerTimesDisplay';
+import { type DailyPrayerName } from '../../utils/prayerSchedule';
+import {
+  sanctuary,
+  HomePaperProvider,
+  homePaper,
+  useHomeDock,
+} from './homeTheme';
+import { useThemePalette } from '../../theme/useThemePalette';
+import { solarLight } from '../../utils/prayerHeroAmbient';
 
-const FIVE_SALAH_KEYS = new Set<string>([
-  'Fajr',
-  'Dhuhr',
-  'Asr',
-  'Maghrib',
-  'Isha',
-]);
-
-const DAILY_VERSES = [
-  { ar: 'فَإِنَّ مَعَ الْعُسْرِ يُسْرًا', en: '“For indeed, with hardship [will be] ease.”', ref: 'Surah Ash-Sharh 94:5' },
-  { ar: 'لَا تَحْزَنْ إِنَّ اللَّهَ مَعَنَا', en: '“Do not grieve; indeed Allah is with us.”', ref: 'Surah At-Tawbah 9:40' },
-  { ar: 'وَاسْتَعِينُوا بِالصَّبْرِ وَالصَّلَاةِ', en: '“And seek help through patience and prayer.”', ref: 'Surah Al-Baqarah 2:45' },
-  { ar: 'فَاذْكُرُونِي أَذْكُرْكُمْ', en: '“So remember Me; I will remember you.”', ref: 'Surah Al-Baqarah 2:152' },
-  { ar: 'إِنَّ اللَّهَ يُحِبُّ الْمُتَوَكِّلِينَ', en: '“Indeed, Allah loves those who rely [upon Him].”', ref: "Surah Ali 'Imran 3:159" },
-  { ar: 'وَمَا تَشَاءُونَ إِلَّا أَن يَشَاءَ اللَّهُ', en: '“And you do not will except that Allah wills.”', ref: 'Surah Al-Insan 76:30' },
-  { ar: 'وَهُوَ مَعَكُمْ أَيْنَ مَا كُنْتُمْ', en: '“And He is with you wherever you are.”', ref: 'Surah Al-Hadid 57:4' },
-];
-
-type MoodId = 'grateful' | 'anxious' | 'calm' | 'seeking';
-
-type HomeStyles = ReturnType<typeof createHomeStyles>;
-
-const HomeDailyVerseCard = memo(function HomeDailyVerseCard({
-  verse,
-  styles: s,
-  quoteIconColor,
+const Header = memo(function HeaderView({
+  city,
+  date,
+  onLocation,
+  ink,
+  secondary,
 }: {
-  verse: (typeof DAILY_VERSES)[number];
-  styles: HomeStyles;
-  quoteIconColor: string;
+  city: string | null;
+  ink: string;
+  secondary: string;
+  date: string;
+  onLocation: () => void;
 }) {
+  const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  const narrow = width < 378 || fontScale > 1.18;
+  const tabs = useNavigation().getParent<NavigationProp<MainTabParamList>>();
+  const { data: hijri } = useQuery({
+    queryKey: ['homeGToH', date],
+    queryFn: () => fetchGregorianToHijri(date),
+    staleTime: 3600000,
+  });
+  const [d, m, y] = date.split('-').map(Number);
+  const gregorian = dayjs(new Date(y, m - 1, d)).format('ddd, D MMM');
+  const lunar =
+    hijri && `${hijri.hijriDay} ${hijri.hijriMonthEn} ${hijri.hijriYear}`;
   return (
-    <Card variant="elevated" padding="lg" borderRadius={radius.md + 8}>
-      <View style={s.verseDecor} pointerEvents="none" />
-      <View style={s.quoteIcon}>
-        <Quote size={36} color={quoteIconColor} strokeWidth={1.75} />
+    <View
+      style={[
+        s.nav,
+        {
+          paddingTop: insets.top + 8,
+          paddingLeft: insets.left + (narrow ? 14 : 20),
+          paddingRight: insets.right + (narrow ? 14 : 20),
+        },
+      ]}
+    >
+      <MotionPressable
+        accessibilityRole="button"
+        accessibilityLabel={`Hijri calendar, ${gregorian}${
+          lunar ? ', ' + lunar : ''
+        }`}
+        onPress={() =>
+          tabs?.navigate('ToolsTab', {
+            screen: 'HijriCalendar',
+            initial: false,
+          })
+        }
+        style={s.calendar}
+      >
+        <View style={s.dateLine}>
+          <Text style={[s.date, { color: ink }]} maxFontSizeMultiplier={1.3}>
+            {gregorian}
+          </Text>
+          <ChevronDown color={secondary} size={15} />
+        </View>
+        {!!lunar && (
+          <Text
+            style={[s.lunar, { color: secondary }]}
+            maxFontSizeMultiplier={1.3}
+          >
+            {lunar}
+          </Text>
+        )}
+      </MotionPressable>
+      <View style={s.city}>
+        {!!city && (
+          <HomeLocationBar ink={ink} cityLabel={city} onPress={onLocation} />
+        )}
       </View>
-      <SazdaText variant="verse" color="primary" align="center" style={s.verseAr}>
-        {verse.ar}
-      </SazdaText>
-      <SazdaText variant="body" color="onSurfaceVariant" align="center" style={s.verseEn}>
-        {verse.en}
-      </SazdaText>
-      <SazdaText variant="label" color="secondary" align="center" style={s.verseRef}>
-        {verse.ref}
-      </SazdaText>
-    </Card>
-  );
-});
-
-const HomeMoodSection = memo(function HomeMoodSection({
-  mood,
-  onMood,
-  moodIconColor,
-  styles: s,
-}: {
-  mood: MoodId | null;
-  onMood: (id: MoodId) => void;
-  moodIconColor: (active: boolean) => string;
-  styles: HomeStyles;
-}) {
-  return (
-    <View style={s.section}>
-      <SazdaText variant="headlineMedium" color="primary" align="center">
-        How are you feeling today?
-      </SazdaText>
-      <View style={s.moodBar}>
-        <MoodChip
-          s={s}
-          label="Grateful"
-          active={mood === 'grateful'}
-          onPress={() => onMood('grateful')}
-          icon={
-            <Smile
-              size={22}
-              color={moodIconColor(mood === 'grateful')}
-              strokeWidth={2}
-            />
-          }
-        />
-        <MoodChip
-          s={s}
-          label="Anxious"
-          active={mood === 'anxious'}
-          onPress={() => onMood('anxious')}
-          icon={
-            <Frown
-              size={22}
-              color={moodIconColor(mood === 'anxious')}
-              strokeWidth={2}
-            />
-          }
-        />
-        <MoodChip
-          s={s}
-          label="Calm"
-          active={mood === 'calm'}
-          onPress={() => onMood('calm')}
-          icon={
-            <Moon size={22} color={moodIconColor(mood === 'calm')} strokeWidth={2} />
-          }
-        />
-        <MoodChip
-          s={s}
-          label="Seeking"
-          active={mood === 'seeking'}
-          onPress={() => onMood('seeking')}
-          icon={
-            <BookOpen
-              size={22}
-              color={moodIconColor(mood === 'seeking')}
-              strokeWidth={2}
-            />
-          }
-        />
-      </View>
+      <MotionPressable
+        accessibilityRole="button"
+        accessibilityLabel="Adhan settings"
+        onPress={() =>
+          tabs?.navigate('ProfileTab', {
+            screen: 'AdhanSettings',
+            initial: false,
+          })
+        }
+        style={[s.hit, { borderColor: ink + '4D' }]}
+        pressedScale={0.91}
+      >
+        <Bell size={20} color={ink} />
+      </MotionPressable>
     </View>
   );
 });
 
 export function HomeScreen() {
-  const greetingName = useProfileStore(s => s.displayName.trim() || 'Guest');
-  const { colors: c, scheme } = useThemePalette();
-  const styles = useMemo(() => createHomeStyles(c, scheme), [c, scheme]);
-  const moodMuted =
-    scheme === 'dark' ? 'rgba(142,207,178,0.38)' : 'rgba(0, 53, 39, 0.38)';
-  const moodIconColor = useCallback(
-    (active: boolean) => (active ? c.primary : moodMuted),
-    [c.primary, moodMuted],
-  );
-  const heroOnFill = scheme === 'dark' ? c.onPrimaryContainer : c.onPrimary;
-  /** Gold accent on prayer hero: dark palette’s `secondaryContainer` is a brown fill, not readable as text. */
-  const heroAccent = scheme === 'dark' ? c.secondary : c.secondaryContainer;
-
-  const goTab = useNavigateMainTab();
-  const goTool = useNavigateToToolsScreen();
-  const [mood, setMood] = useState<MoodId | null>(null);
-  const [locationSheetOpen, setLocationSheetOpen] = useState(false);
-  const [gpsSheetBusy, setGpsSheetBusy] = useState(false);
-  const {
-    coords,
-    permissionDenied,
-    locationError,
-    requestLocation,
-    prayerLoading,
-    prayerError,
-    refetchPrayers,
-    hero,
-    countdownLabel,
-    currentPrayerLabel,
-    currentPrayerTimeLabel,
-    nextPrayerLabel,
-    locationLine,
-    locationCityLabel,
-    methodNote,
-    waitingNightData,
-    prayerPeriodNote,
-    todayTimings,
-    todayDateKey,
-    tomorrowTimings,
-    yesterdayTimings,
-    nowBeforeFajr,
-  } = usePrayerTimesHome();
-
-  const prayerWidgetSnapshot = usePrayerWidgetSnapshot(
-    todayDateKey,
-    todayTimings,
-    tomorrowTimings,
-    yesterdayTimings,
-    nowBeforeFajr,
-    waitingNightData,
-  );
-
-  const runGpsFromSheet = useCallback(async () => {
-    setGpsSheetBusy(true);
-    try {
-      await requestLocation();
-    } finally {
-      setGpsSheetBusy(false);
-    }
-  }, [requestLocation]);
-
-  const dualHeroStyles = useMemo(
-    () =>
-      createDualHeroStyles(c, scheme, {
-        betweenPrayers: hero?.currentPeriod === 'BetweenFajrDhuhr',
-      }),
-    [c, scheme, hero?.currentPeriod],
-  );
-
-  const { data: hijriToday } = useQuery({
-    queryKey: ['homeGToH', todayDateKey],
-    queryFn: () => fetchGregorianToHijri(todayDateKey),
-    staleTime: 1000 * 60 * 60,
-  });
-
-  const gregorianDateLine = useMemo(() => {
-    const [d, m, y] = todayDateKey.split('-').map(Number);
-    return dayjs(new Date(y, m - 1, d)).format('dddd, D MMM');
-  }, [todayDateKey]);
-  const hijriDateLine = hijriToday
-    ? `${hijriToday.hijriDay} ${hijriToday.hijriMonthEn} ${hijriToday.hijriYear} AH`
-    : null;
-
-  const prayerStreak = usePrayerStreak();
-
-  const activeSalahRow: DailyPrayerName | null = useMemo(() => {
-    const r = hero?.currentSalahRow;
-    if (!r || !FIVE_SALAH_KEYS.has(r)) return null;
-    return r as DailyPrayerName;
-  }, [hero?.currentSalahRow]);
-
-  const dayIndex = useMemo(() => {
-    const seed = todayDateKey.split('-').join('');
-    return Number(seed) % DAILY_VERSES.length || 0;
-  }, [todayDateKey]);
-  const verseToday = DAILY_VERSES[dayIndex];
-
-  const locationPending = !coords && !permissionDenied && !locationError;
-  const prayerKicker = hero
-    ? hero.hideCurrentAdhanTime
-      ? 'Before Fajr'
-      : hero.currentPeriod === 'Night'
-      ? 'Night'
-      : hero.currentPeriod === 'BetweenFajrDhuhr'
-      ? 'Between prayers'
-      : hero.currentPeriod === 'MakruhBeforeDhuhr'
-      ? 'Guidance'
-      : 'Current prayer'
-    : 'Prayer times';
-
-  const onMood = useCallback((id: MoodId) => {
-    hapticLight();
-    setMood(prev => (prev === id ? null : id));
-  }, []);
-
-  const onRefreshPrayers = useCallback(() => {
-    hapticLight();
-    refetchPrayers();
-  }, [refetchPrayers]);
-
-  return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={prayerLoading && !!coords}
-            onRefresh={onRefreshPrayers}
-            tintColor={c.primary}
-            colors={[c.primary]}
-          />
-        }
-      >
-        <View style={styles.homeTopCluster}>
-          <TabLandingHeader denseBottom />
-          <HomeLocationBar
-            cityLabel={locationCityLabel}
-            onPress={() => setLocationSheetOpen(true)}
-          />
-        </View>
-
-        <View style={styles.prayerHeaderBlock}>
-          <SazdaText
-            variant="headlineLarge"
-            color="primary"
-            style={styles.prayerPageTitle}
-          >
-            Prayer times
-          </SazdaText>
-          <SazdaText
-            variant="bodyMedium"
-            color="onSurfaceVariant"
-            style={styles.greetingCompact}
-          >
-            Assalamu Alaikum, {greetingName}
-          </SazdaText>
-          <View style={styles.dateRow}>
-            <SazdaText
-              variant="bodyMedium"
-              color="onSurfaceVariant"
-              style={styles.dateRowText}
-            >
-              {gregorianDateLine}
-            </SazdaText>
-            <View style={styles.dateDot} />
-            <SazdaText
-              variant="bodyMedium"
-              color="onSurfaceVariant"
-              style={styles.dateRowText}
-            >
-              {hijriDateLine ?? '…'}
-            </SazdaText>
-          </View>
-        </View>
-
-        {/* Current prayer — live countdown every second; times from Aladhan */}
-        <View style={styles.prayerWrap}>
-          {hero ? (
-            <HomePrayerHeroAnimated
-              hero={hero}
-              prayerKicker={prayerKicker}
-              currentPrayerLabel={currentPrayerLabel}
-              currentPrayerTimeLabel={currentPrayerTimeLabel}
-              nextPrayerLabel={nextPrayerLabel}
-              countdownLabel={countdownLabel}
-              prayerPeriodNote={prayerPeriodNote}
-              methodNote={methodNote}
-              locationLine={locationLine}
-              streakCount={prayerStreak}
-              palette={c}
-              scheme={scheme}
-              styles={dualHeroStyles}
-            />
-          ) : (
-            <>
-              <View style={styles.prayerGlow} pointerEvents="none" />
-              <View style={styles.prayerCard}>
-                <SazdaText
-                  variant="label"
-                  color={heroOnFill}
-                  style={styles.prayerKicker}
-                >
-                  {prayerKicker}
-                </SazdaText>
-
-                {permissionDenied ? (
-                  <View style={styles.prayerMessageBlock}>
-                    <SazdaText
-                      variant="bodyMedium"
-                      color={heroOnFill}
-                      align="center"
-                      style={styles.prayerMessage}
-                    >
-                      Turn on location so we can show salah times for your area.
-                    </SazdaText>
-                    <Pressable
-                      onPress={() => requestLocation()}
-                      style={({ pressed }) => [
-                        styles.prayerActionBtn,
-                        pressed && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel="Enable location for prayer times"
-                    >
-                      <SazdaText
-                        variant="label"
-                        color="primary"
-                        style={styles.prayerActionBtnLabel}
-                      >
-                        Enable location
-                      </SazdaText>
-                    </Pressable>
-                  </View>
-                ) : locationError ? (
-                  <View style={styles.prayerMessageBlock}>
-                    <SazdaText
-                      variant="bodyMedium"
-                      color={heroOnFill}
-                      align="center"
-                      style={styles.prayerMessage}
-                    >
-                      {locationError}
-                    </SazdaText>
-                    <Pressable
-                      onPress={() => requestLocation()}
-                      style={({ pressed }) => [
-                        styles.prayerActionBtn,
-                        pressed && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel="Retry getting location"
-                    >
-                      <SazdaText
-                        variant="label"
-                        color="primary"
-                        style={styles.prayerActionBtnLabel}
-                      >
-                        Try again
-                      </SazdaText>
-                    </Pressable>
-                  </View>
-                ) : locationPending || prayerLoading || waitingNightData ? (
-                  <View style={styles.prayerLoadingBlock}>
-                    <PrayerHeroSkeleton
-                      trackColor={
-                        scheme === 'dark'
-                          ? 'rgba(255,255,255,0.14)'
-                          : 'rgba(255,255,255,0.22)'
-                      }
-                    />
-                    <SazdaText
-                      variant="bodyMedium"
-                      color={heroOnFill}
-                      style={styles.prayerLoadingCaption}
-                    >
-                      {waitingNightData
-                        ? 'Loading times…'
-                        : 'Getting prayer times…'}
-                    </SazdaText>
-                  </View>
-                ) : prayerError ? (
-                  <View style={styles.prayerMessageBlock}>
-                    <SazdaText
-                      variant="bodyMedium"
-                      color={heroOnFill}
-                      align="center"
-                      style={styles.prayerMessage}
-                    >
-                      Couldn&apos;t load prayer times. Check your connection.
-                    </SazdaText>
-                    <Pressable
-                      onPress={() => refetchPrayers()}
-                      style={({ pressed }) => [
-                        styles.prayerActionBtn,
-                        pressed && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel="Retry loading prayer times"
-                    >
-                      <SazdaText
-                        variant="label"
-                        color="primary"
-                        style={styles.prayerActionBtnLabel}
-                      >
-                        Retry
-                      </SazdaText>
-                    </Pressable>
-                  </View>
-                ) : null}
-              </View>
-            </>
-          )}
-        </View>
-
-        {todayTimings &&
-        coords &&
-        !permissionDenied &&
-        !locationError &&
-        !locationPending &&
-        !prayerError ? (
-          <HomePrayerTimesList
-            timings={todayTimings}
-            activeSalah={prayerWidgetSnapshot?.highlight ?? activeSalahRow}
-            palette={c}
-            scheme={scheme}
-          />
-        ) : null}
-
-        <HomeDailyVerseCard
-          verse={verseToday}
-          styles={styles}
-          quoteIconColor={c.secondaryContainer}
-        />
-
-        <HomeMoodSection
-          mood={mood}
-          onMood={onMood}
-          moodIconColor={moodIconColor}
-          styles={styles}
-        />
-      </ScrollView>
-
-      <LocationSettingsSheet
-        visible={locationSheetOpen}
-        onClose={() => setLocationSheetOpen(false)}
-        busy={gpsSheetBusy}
-        onUseCurrentLocation={() => void runGpsFromSheet()}
-        onRefreshLocation={() => void runGpsFromSheet()}
-      />
-    </SafeAreaView>
-  );
-}
-
-function QuickAction({
-  s,
-  label,
-  icon,
-  onPress,
-}: {
-  s: HomeStyles;
-  label: string;
-  icon: ReactNode;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [s.quickCell, pressed && s.pressed]}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-    >
-      <View style={s.quickIconBox}>{icon}</View>
-      <SazdaText variant="label" color="primary" style={s.quickLabel}>
-        {label}
-      </SazdaText>
-    </Pressable>
-  );
-}
-
-function PrayerHeroSkeleton({ trackColor }: { trackColor: string }) {
-  const o = useSharedValue(0.38);
+  const { scheme } = useThemePalette();
+  const bottom = useBottomTabBarHeight();
+  const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
+  const body = useHomeArrival(0.42, 0.96, 21);
+  const dock = useHomeArrival(0.52, 1, 12);
+  const [held, setHeld] = useState<DailyPrayerName | null>(null);
+  const [locationOpen, setLocationOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const openLocation = useCallback(() => setLocationOpen(true), []);
+  const scroll = useSharedValue(0);
+  const [quiet, setQuiet] = useState(false);
+  const { height } = useWindowDimensions();
+  const compact = height - insets.top - bottom < 735;
+  // Keep the layout fixed. The illustration and sheet travel together and
+  // either direction can be interrupted by tapping again.
+  const silence = useSharedValue(0);
   useEffect(() => {
-    o.value = withRepeat(
-      withSequence(
-        withTiming(1, {
-          duration: motionDurations.skeletonPulseMs / 2,
-          easing: Easing.inOut(Easing.quad),
-        }),
-        withTiming(0.38, {
-          duration: motionDurations.skeletonPulseMs / 2,
-          easing: Easing.inOut(Easing.quad),
-        }),
-      ),
-      -1,
-      true,
-    );
-  }, [o]);
-  const pulse = useAnimatedStyle(() => ({ opacity: o.value }));
-  return (
-    <View style={{ width: '100%', gap: spacing.md, alignItems: 'center' }}>
-      <Animated.View
-        style={[
-          {
-            width: '50%',
-            height: 11,
-            borderRadius: 6,
-            backgroundColor: trackColor,
-          },
-          pulse,
-        ]}
-      />
-      <Animated.View
-        style={[
-          {
-            width: '88%',
-            height: 40,
-            borderRadius: 10,
-            backgroundColor: trackColor,
-          },
-          pulse,
-        ]}
-      />
-      <Animated.View
-        style={[
-          {
-            width: '100%',
-            height: 48,
-            borderRadius: 14,
-            backgroundColor: trackColor,
-          },
-          pulse,
-        ]}
-      />
-    </View>
+    silence.value = reduced
+      ? Number(quiet)
+      : withTiming(Number(quiet), {
+          duration: 690,
+          easing: Easing.bezier(...motion.reveal),
+        });
+  }, [quiet, silence, reduced]);
+  const sheetTop = useSharedValue(0);
+  const sheet = useAnimatedStyle(() => ({
+    transform: [
+      { translateY: silence.value * Math.max(0, height - sheetTop.value + 22) },
+    ],
+  }));
+  // Focus effects instead of useIsFocused: a tab switch must not re-render
+  // the whole Home tree. Leaving Home resets the transient presentation.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        setQuiet(false);
+        setHeld(null);
+      },
+      [],
+    ),
   );
-}
-
-function MoodChip({
-  s,
-  label,
-  icon,
-  active,
-  onPress,
-}: {
-  s: HomeStyles;
-  label: string;
-  icon: ReactNode;
-  active: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={s.moodCell}
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-    >
-      <View style={[s.moodCircle, active && s.moodCircleActive]}>{icon}</View>
-      <SazdaText
-        variant="label"
-        color={active ? 'primary' : 'onSurfaceVariant'}
-        style={[s.moodLabel, !active && s.moodLabelMuted]}
-      >
-        {label}
-      </SazdaText>
-    </Pressable>
+  useFocusEffect(
+    useCallback(() => {
+      if (!quiet) return;
+      const back = BackHandler.addEventListener('hardwareBackPress', () => {
+        setQuiet(false);
+        return true;
+      });
+      return () => back.remove();
+    }, [quiet]),
   );
-}
-
-function createHomeStyles(c: AppPalette, scheme: ResolvedScheme) {
-  const heroFill = scheme === 'dark' ? c.primaryContainer : c.primary;
-  const heroOn = scheme === 'dark' ? c.onPrimaryContainer : c.onPrimary;
-  const cardShadow =
-    scheme === 'dark' ? 'rgba(0,0,0,0.35)' : 'rgba(6, 78, 59, 0.25)';
-
-  return StyleSheet.create({
-    safe: {
-      flex: 1,
-      backgroundColor: c.surface,
-    },
-    scroll: { flex: 1 },
-    scrollContent: {
-      paddingHorizontal: spacing.lg,
-      paddingBottom: spacing.x3xl + spacing.lg,
-      gap: spacing.md,
-    },
-    /** Header + location read as one unit; avoids large scroll `gap` between them. */
-    homeTopCluster: {
-      gap: 2,
-      marginBottom: 0,
-    },
-    pressed: { opacity: 0.85 },
-    section: {
-      gap: spacing.xs,
-    },
-    prayerHeaderBlock: {
-      gap: spacing.xs,
-      marginTop: 0,
-      marginBottom: spacing.sm,
-    },
-    prayerPageTitle: {
-      ...getFontConfig(fontFamilies.headline, '800'),
-      fontSize: 34,
-      lineHeight: 40,
-      letterSpacing: -0.6,
-    },
-    greetingCompact: {
-      opacity: 0.78,
-      marginTop: 2,
-    },
-    dateRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: spacing.sm,
-      marginTop: spacing.xs,
-    },
-    dateRowText: {
-      ...getFontConfig(fontFamilies.body, '600'),
-      opacity: 0.88,
-    },
-    dateDot: {
-      width: 4,
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: c.outlineVariant,
-    },
-    prayerWrap: {
-      position: 'relative',
-      marginBottom: spacing.lg,
-    },
-    prayerGlow: {
-      position: 'absolute',
-      left: -4,
-      right: -4,
-      top: 4,
-      bottom: -8,
-      backgroundColor: c.secondaryContainer,
-      opacity: 0.12,
-      borderRadius: radius.md + 8,
-    },
-    prayerCard: {
-      backgroundColor: heroFill,
-      borderRadius: radius.md + 8,
-      padding: spacing.xl,
-      alignItems: 'center',
-      shadowColor: cardShadow,
-      shadowOpacity: 1,
-      shadowRadius: 40,
-      shadowOffset: { width: 0, height: 12 },
-      elevation: 10,
-    },
-    prayerKicker: {
-      color: heroOn,
-      opacity: 0.85,
-      marginBottom: spacing.md,
-      letterSpacing: 2,
-    },
-    prayerMessageBlock: {
-      alignItems: 'center',
-      gap: spacing.md,
-      paddingVertical: spacing.sm,
-      maxWidth: '100%',
-    },
-    prayerMessage: {
-      opacity: 0.95,
-      paddingHorizontal: spacing.sm,
-    },
-    prayerActionBtn: {
-      backgroundColor: c.secondaryContainer,
-      paddingHorizontal: spacing.xl,
-      paddingVertical: spacing.sm + 2,
-      borderRadius: radius.full,
-    },
-    prayerActionBtnLabel: {
-      ...getFontConfig(fontFamilies.body, '700'),
-    },
-    prayerLoadingBlock: {
-      alignItems: 'center',
-      gap: spacing.md,
-      paddingVertical: spacing.lg,
-    },
-    prayerLoadingCaption: {
-      opacity: 0.9,
-    },
-    quickRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      justifyContent: 'space-between',
-      gap: spacing.sm,
-      rowGap: spacing.md,
-      marginTop: spacing.xs,
-    },
-    quickCell: {
-      flexGrow: 1,
-      flexBasis: '30%',
-      maxWidth: '33%',
-      minWidth: 72,
-      alignItems: 'center',
-      gap: spacing.sm,
-    },
-    quickIconBox: {
-      width: 64,
-      height: 64,
-      borderRadius: radius.md,
-      backgroundColor: c.surfaceContainerLow,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    quickLabel: {
-      fontSize: 11,
-      textAlign: 'center',
-    },
-    verseDecor: {
-      position: 'absolute',
-      top: -40,
-      right: -40,
-      width: 120,
-      height: 120,
-      borderRadius: 60,
-      backgroundColor: c.secondaryContainer,
-      opacity: 0.12,
-    },
-    quoteIcon: {
-      alignSelf: 'center',
-      marginBottom: spacing.lg,
-    },
-    verseAr: {
-      marginBottom: spacing.lg,
-      paddingHorizontal: spacing.md,
-    },
-    verseEn: {
-      fontStyle: 'italic',
-      fontSize: 14,
-      lineHeight: 22,
-    },
-    verseRef: {
-      marginTop: spacing.lg,
-      color: c.secondary,
-      letterSpacing: 1.5,
-    },
-    moodBar: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      backgroundColor: c.surfaceContainerLow,
-      borderRadius: radius.md,
-      paddingHorizontal: spacing.lg,
-      paddingVertical: spacing.lg,
-      marginTop: spacing.md,
-    },
-    moodCell: {
-      alignItems: 'center',
-      gap: spacing.sm,
-      minWidth: 56,
-    },
-    moodCircle: {
-      width: 48,
-      height: 48,
-      borderRadius: radius.full,
-      backgroundColor: c.surfaceContainerLowest,
-      alignItems: 'center',
-      justifyContent: 'center',
-      shadowColor:
-        scheme === 'dark' ? 'rgba(0,0,0,0.4)' : 'rgba(6, 78, 59, 0.08)',
-      shadowOpacity: 1,
-      shadowRadius: 8,
-      shadowOffset: { width: 0, height: 2 },
-      elevation: 2,
-    },
-    moodCircleActive: {
-      backgroundColor: c.secondaryContainer,
-    },
-    moodLabel: {
-      fontSize: 9,
-      letterSpacing: 0.2,
-      textAlign: 'center',
-    },
-    moodLabelMuted: {
-      opacity: 0.55,
-    },
+  const onScroll = useAnimatedScrollHandler(event => {
+    scroll.value = event.contentOffset.y;
   });
+  const feed = useRef<Animated.ScrollView>(null);
+  const scrollTarget = useMemo(
+    () => ({
+      current: {
+        scrollToTop: () => feed.current?.scrollTo({ y: 0, animated: !reduced }),
+      },
+    }),
+    [reduced],
+  );
+  useScrollToTop(scrollTarget);
+  const clearance = useDerivedValue(() =>
+    headerClearance(sheetTop.value - 22 - scroll.value - insets.top, reduced),
+  );
+  const statusWash = useAnimatedStyle(() => ({ opacity: 1 - clearance.value }));
+  const fadeNav = useAnimatedStyle(() => ({
+    opacity: 1 - phase(scroll.value, 0, 54),
+  }));
+  // Keep the hit-test update separate from the per-frame opacity fast path.
+  const showHeader = useDerivedValue(() => scroll.value < 51);
+  const headerTouch = useAnimatedStyle(() => ({
+    pointerEvents: showHeader.value ? ('auto' as const) : ('none' as const),
+  }));
+  // Prayer boundaries are timed to the minute. The countdown owns its seconds.
+  const times = usePrayerTimesHome();
+  const {
+    todayDateKey,
+    todayTimings,
+    tomorrowTimings,
+    yesterdayTimings,
+    hero,
+    coords,
+    locationCityLabel,
+    locating,
+    locationAction,
+    locationError,
+    permissionDenied,
+    locationStatus,
+  } = times;
+  usePrayerWidgetSnapshot(
+    todayDateKey,
+    todayTimings,
+    tomorrowTimings,
+    yesterdayTimings,
+  );
+  const locate = async () => {
+    setBusy(true);
+    try {
+      await times.requestLocation();
+    } finally {
+      setBusy(false);
+    }
+  };
+  // A preview is purely visual. Widgets and alerts always use the live schedule.
+  useEffect(() => {
+    setHeld(null);
+    const sub = AppState.addEventListener('change', state => {
+      if (state !== 'active') setHeld(null);
+    });
+    return () => sub.remove();
+  }, [todayDateKey]);
+  const preview =
+    hero && todayTimings && held
+      ? { name: held, time: formatHhmmTo12h(todayTimings[held]) }
+      : undefined;
+
+  const instant = times.clockTime;
+  const live = useMemo(
+    () => solarLight(todayTimings, new Date(instant)),
+    [todayTimings, instant],
+  );
+  const light = useMemo(
+    () =>
+      held && hero ? solarLight(todayTimings, new Date(instant), held) : live,
+    [instant, todayTimings, held, hero, live],
+  );
+  const ink = light?.ink ?? sanctuary.ink;
+  const secondary = light?.secondary ?? sanctuary.accent;
+  const night = (light?.night ?? 0) >= 0.67;
+  const c = useMemo(
+    () => homePaper(scheme === 'dark', light?.night ?? 0),
+    [scheme, light?.night],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      const dockState = useHomeDock.getState();
+      if (dockState.night !== night || dockState.quiet !== quiet)
+        useHomeDock.setState({ night, quiet });
+    }, [night, quiet]),
+  );
+  useEffect(
+    () => () => useHomeDock.setState({ quiet: false, night: false }),
+    [],
+  );
+  const dateKey = todayDateKey.split('-').reverse().join('-');
+  const active = hero?.currentSalahRow;
+  const mark = usePrayerTrackerStore(s =>
+    active ? s.byDay[dateKey]?.[active] : undefined,
+  );
+  const display = hero && homePrayerFocus(hero, mark, preview);
+
+  const sky = light?.shade ?? sanctuary.paper;
+  const city =
+    coords && !locating && locationStatus !== 'Current location'
+      ? `${locationStatus.split(' ')[0]} · ${locationCityLabel}`
+      : locationCityLabel;
+  return (
+    <HomePaperProvider value={c}>
+      <View style={[s.safe, { backgroundColor: c.paper }]}>
+        <FocusedStatusBar
+          barStyle={
+            light && !light.lightText ? 'dark-content' : 'light-content'
+          }
+        />
+        <Animated.ScrollView
+          ref={feed}
+          scrollEnabled={!quiet}
+          accessibilityElementsHidden={quiet}
+          importantForAccessibility={quiet ? 'no-hide-descendants' : 'auto'}
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={onScroll}
+          contentContainerStyle={s.container}
+          refreshControl={
+            <RefreshControl
+              progressViewOffset={insets.top}
+              enabled={!!coords && !quiet}
+              refreshing={refreshing}
+              onRefresh={async () => {
+                if (!coords || refreshing) return;
+                setRefreshing(true);
+                hapticLight();
+                try {
+                  await times.refetchPrayers();
+                } finally {
+                  setRefreshing(false);
+                }
+              }}
+              tintColor={ink}
+              colors={[c.accent]}
+            />
+          }
+        >
+          <HomePrayerHeroAnimated
+            times={times}
+            light={light}
+            live={live}
+            quiet={quiet}
+            silence={silence}
+            onQuiet={() => {
+              setQuiet(!quiet);
+              if (!quiet) feed.current?.scrollTo({ y: 0, animated: !reduced });
+            }}
+            mark={mark}
+            preview={preview}
+            scroll={scroll}
+            compactLayout={compact}
+            topInset={insets.top}
+            clearance={clearance}
+            onExpand={scrollTarget.current.scrollToTop}
+          >
+            <Animated.View style={[fadeNav, headerTouch]}>
+              <Header
+                date={todayDateKey}
+                ink={ink}
+                secondary={secondary}
+                city={coords ? city : 'Settings'}
+                onLocation={openLocation}
+              />
+            </Animated.View>
+          </HomePrayerHeroAnimated>
+          <Animated.View
+            onLayout={event => {
+              sheetTop.value = event.nativeEvent.layout.y;
+            }}
+            style={[s.container, body]}
+          >
+            <Animated.View
+              accessibilityElementsHidden={quiet}
+              importantForAccessibility={quiet ? 'no-hide-descendants' : 'auto'}
+              pointerEvents={quiet ? 'none' : 'auto'}
+              style={[
+                s.body,
+                sheet,
+                !reduced && tint,
+                { backgroundColor: c.paper },
+              ]}
+            >
+              <View
+                style={[
+                  s.column,
+                  {
+                    paddingHorizontal: 18 + Math.max(insets.left, insets.right),
+                  },
+                ]}
+              >
+                {coords && todayTimings && (
+                  <HomePrayerTimesList
+                    key={todayDateKey}
+                    compact={compact}
+                    dateKey={dateKey}
+                    previousIshaUntil={
+                      hero?.currentPeriod === 'Night' && yesterdayTimings
+                        ? hero.nextPrayerAt.getTime()
+                        : undefined
+                    }
+                    onSettings={openLocation}
+                    selected={display?.selected}
+                    timings={todayTimings}
+                    active={hero?.currentSalahRow ?? null}
+                    onPreview={setHeld}
+                    preview={preview?.name}
+                  />
+                )}
+                <PrayerGuidance times={times} color={c.muted} />
+              </View>
+              <Animated.View
+                layout={
+                  reduced
+                    ? undefined
+                    : LinearTransition.duration(520).easing(
+                        Easing.bezier(...motion.soft),
+                      )
+                }
+                style={[s.reading, { paddingBottom: bottom - 6 }]}
+              >
+                <View
+                  style={[
+                    s.column,
+                    {
+                      paddingHorizontal:
+                        21 + Math.max(insets.left, insets.right),
+                    },
+                  ]}
+                >
+                  <ReadingResume />
+                  <DailyAyah date={todayDateKey} />
+                </View>
+              </Animated.View>
+            </Animated.View>
+          </Animated.View>
+        </Animated.ScrollView>
+        {quiet && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Show prayer times"
+            style={StyleSheet.absoluteFill}
+            onPress={() => setQuiet(false)}
+          />
+        )}
+        {!quiet && (
+          <Animated.View
+            renderToHardwareTextureAndroid
+            pointerEvents="none"
+            style={[
+              s.dock,
+              dock,
+              {
+                height: bottom + 12,
+                backgroundImage: `linear-gradient(to bottom, ${c.paper}00, ${c.paper} 40%)`,
+              },
+            ]}
+          />
+        )}
+        {display && !quiet && (
+          <Animated.View
+            renderToHardwareTextureAndroid
+            pointerEvents="none"
+            style={[
+              s.wash,
+              statusWash,
+              {
+                height: insets.top + 10,
+                backgroundImage: `linear-gradient(to bottom, ${sky} 0%, ${sky}D4 58%, ${sky}00 100%)`,
+              },
+            ]}
+          />
+        )}
+        <LocationSettingsSheet
+          visible={locationOpen}
+          onClose={() => setLocationOpen(false)}
+          busy={busy || locating}
+          onUseCurrentLocation={locate}
+          actionLabel={locationAction}
+          day={todayDateKey}
+          currentTimes={todayTimings}
+          status={locationStatus}
+          error={
+            locationError ??
+            (permissionDenied
+              ? 'Location access is off. Enable it to update your city.'
+              : null)
+          }
+        />
+      </View>
+    </HomePaperProvider>
+  );
 }
+
+const tint = {
+  transitionProperty: 'backgroundColor',
+  transitionDuration: 280,
+} as const;
+const s = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: sanctuary.paper },
+  container: { flexGrow: 1 },
+  body: {
+    flexGrow: 1,
+    marginTop: -22,
+    borderTopLeftRadius: 29,
+    borderTopRightRadius: 29,
+    paddingTop: 8,
+  },
+  reading: { flexGrow: 1, borderTopLeftRadius: 30, borderTopRightRadius: 30 },
+  dock: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  wash: { position: 'absolute', top: 0, left: 0, right: 0 },
+  column: { width: '100%', maxWidth: 620, alignSelf: 'center' },
+  nav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+    gap: 9,
+  },
+  city: { flex: 1, alignItems: 'flex-end' },
+  calendar: {
+    minHeight: 48,
+    maxWidth: '51%',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  dateLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  date: {
+    ...getFontConfig(fontFamilies.headline, '700'),
+    fontSize: 18,
+    color: sanctuary.ink,
+    letterSpacing: -0.3,
+  },
+  lunar: {
+    ...getFontConfig(fontFamilies.body, '500'),
+    fontSize: 13,
+    color: sanctuary.accent,
+  },
+  hit: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#FFFFFF26',
+    borderRadius: 24,
+  },
+});
