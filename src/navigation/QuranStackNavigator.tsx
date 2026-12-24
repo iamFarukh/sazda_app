@@ -21,7 +21,7 @@ export function QuranStackNavigator() {
       <Stack.Screen
         name="SurahReader"
         component={SurahReaderScreen}
-        options={{ animation: reduced ? 'none' : 'fade' }}
+        options={{ animation: reduced ? 'none' : 'slide_from_right' }}
       />
       <Stack.Screen
         name="QuranAudioPlayer"
@@ -34,10 +34,14 @@ export function QuranStackNavigator() {
         options={{
           headerShown: false,
           headerBackVisible: false,
-          animation: 'fade',
+          animation: reduced ? 'none' : 'slide_from_right',
         }}
       />
-      <Stack.Screen name="Tafsir" component={TafsirScreen} />
+      <Stack.Screen
+        name="Tafsir"
+        component={TafsirScreen}
+        options={{ animation: reduced ? 'none' : 'slide_from_right' }}
+      />
     </Stack.Navigator>
   );
 }

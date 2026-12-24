@@ -5,12 +5,20 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthBootstrap } from '../components/organisms/AuthBootstrap';
 import { createAppQueryClient } from '../services/queryClient';
-import { useThemePalette } from '../theme/useThemePalette';
+import { SkyNightSync } from '../theme/skyNight';
+import {
+  ThemePaletteContext,
+  useResolvedPalette,
+} from '../theme/useThemePalette';
 
 function ThemedRoot({ children }: PropsWithChildren) {
-  const { colors: c } = useThemePalette();
+  const palette = useResolvedPalette();
   return (
-    <View style={[styles.flex, { backgroundColor: c.surface }]}>{children}</View>
+    <ThemePaletteContext.Provider value={palette}>
+      <View style={[styles.flex, { backgroundColor: palette.colors.surface }]}>
+        {children}
+      </View>
+    </ThemePaletteContext.Provider>
   );
 }
 
@@ -22,6 +30,7 @@ export function AppProviders({ children }: PropsWithChildren) {
       <SafeAreaProvider>
         <AuthBootstrap>
           <QueryClientProvider client={queryClient}>
+            <SkyNightSync />
             <ThemedRoot>{children}</ThemedRoot>
           </QueryClientProvider>
         </AuthBootstrap>

@@ -255,7 +255,7 @@ export function OfflineQuranManagerScreen() {
     }
     AppAlert.show(
       'Delete offline Quran?',
-      'Removes every downloaded surah (text and translation) and metadata from this device.',
+      'Removes downloaded copies and metadata. Built-in Arabic and Kanzul Iman stay available.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -501,7 +501,7 @@ export function OfflineQuranManagerScreen() {
         </Pressable>
 
         <Text style={[styles.cacheHint, { color: c.onSurfaceVariant }]}>
-          Save Arabic text and available translations for offline reading. Audio requires internet.
+          Arabic and Kanzul Iman are built in. Downloads add English and available Hindi translations. Streaming audio and Tafseer require internet.
         </Text>
       </View>
     </View>

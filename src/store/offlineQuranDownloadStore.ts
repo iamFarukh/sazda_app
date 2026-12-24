@@ -104,7 +104,7 @@ export const useOfflineQuranDownloadStore = create<State>()(
               ? 'All 114 surahs saved for offline reading. Recitations stream online.'
               : done > 0
                 ? `${done} surahs saved. Add more from the list below.`
-                : 'Save Arabic text and translation. Audio streams online.';
+                : 'Save Arabic text and English/Hindi translations. Audio streams online.';
 
         set({
           storageBytes: bytes,

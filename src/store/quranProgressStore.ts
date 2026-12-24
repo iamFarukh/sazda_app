@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import type { FirestoreQuranPayload } from '../services/firebase/userDocument';
 import { writeUserBookmark, deleteUserBookmark } from '../services/firebase/userDocument';
 import type { MushafTheme } from '../services/mushaf/mushafTheme';
+import type { QuranTranslation } from '../services/quranApi';
 import { activeUserId } from '../services/accountScope';
 import { zustandStorage } from '../services/storage';
 
@@ -30,8 +31,10 @@ type QuranProgressState = {
   /** Recently opened surahs (most recent first). */
   recentSurahs: RecentSurah[];
   bookmarks: QuranBookmark[];
-  /** Show English translation under Arabic in the reader. */
+  /** Show the selected translation under Arabic in the reader. */
   showTranslation: boolean;
+  /** Selected translation edition shared by the Surah and Mushaf readers. */
+  translationLanguage: QuranTranslation;
   /** Surah list reader: Arabic + translation size multiplier (persisted locally). */
   surahReaderFontScale: number;
   /** Surah list reader: paper theme (light / sepia / dark). */
@@ -44,6 +47,7 @@ type QuranProgressState = {
   setLastRead: (surahNumber: number, ayahNumber: number) => void;
   recordAyahEngagement: (surahNumber: number, ayahNumber: number) => void;
   setShowTranslation: (value: boolean) => void;
+  setTranslationLanguage: (language: QuranTranslation) => void;
   setSurahReaderFontScale: (n: number) => void;
   setSurahReaderTheme: (t: MushafTheme | null) => void;
   addBookmark: (surahNumber: number, ayahNumber: number) => void;
@@ -64,6 +68,7 @@ export const useQuranProgressStore = create<QuranProgressState>()(
       recentSurahs: [],
       bookmarks: [],
       showTranslation: true,
+      translationLanguage: 'en',
       surahReaderFontScale: 1,
       surahReaderTheme: null,
       ayahsEngagedTotal: 0,
@@ -94,6 +99,8 @@ export const useQuranProgressStore = create<QuranProgressState>()(
       },
 
       setShowTranslation: value => set({ showTranslation: value }),
+
+      setTranslationLanguage: language => set({ translationLanguage: language }),
 
       setSurahReaderFontScale: n =>
         set({ surahReaderFontScale: Math.min(1.6, Math.max(0.85, n)) }),
@@ -187,6 +194,7 @@ export const useQuranProgressStore = create<QuranProgressState>()(
         recentSurahs: s.recentSurahs,
         bookmarks: s.bookmarks,
         showTranslation: s.showTranslation,
+        translationLanguage: s.translationLanguage,
         ayahsEngagedTotal: s.ayahsEngagedTotal,
         lastFirestoreWriteMs: s.lastFirestoreWriteMs,
         surahReaderFontScale: s.surahReaderFontScale,

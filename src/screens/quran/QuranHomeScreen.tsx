@@ -1,3 +1,4 @@
+import { motion } from '../../theme/motion';
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -8,16 +9,17 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GestureDetector } from 'react-native-gesture-handler';
 import {
   useFocusEffect,
   useNavigation,
   useScrollToTop,
   type NavigationProp,
+  useRoute,
+  type RouteProp,
 } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Animated, {
-  Easing,
-  FadeInDown,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
@@ -40,6 +42,7 @@ import type {
   MainTabParamList,
   QuranStackParamList,
 } from '../../navigation/types';
+import { useAfterFirstFrame } from '../../hooks/useAfterFirstFrame';
 import { useSurahCatalog } from '../../services/quran/catalog';
 import { useMushafReaderStore } from '../../store/mushafReaderStore';
 import {
@@ -49,7 +52,14 @@ import {
 } from '../../store/offlineQuranDownloadStore';
 import { useQuranProgressStore } from '../../store/quranProgressStore';
 import { fontFamilies, getFontConfig } from '../../theme/typography';
-import { motion } from '../../theme/motion';
+import {
+  hero,
+  TabTitle,
+  HeroCopy,
+  tabArtWidth,
+  tabNameSize,
+  tabSceneSize,
+} from '../../components/organisms/TabHero';
 import { useThemePalette } from '../../theme/useThemePalette';
 import { useLibrarySection } from './useLibrarySection';
 import { sanctuary as ink, useHomeTheme } from '../home/homeTheme';
@@ -59,7 +69,9 @@ import {
   EmptySection,
   LibraryRow,
   LibraryTabs,
+  PeekRows,
 } from './components/QuranLibraryRows';
+import { useLibrarySwipe } from './useLibrarySwipe';
 import { QuranSearch } from './components/QuranSearch';
 import { quranLibrary, type ReadingRow } from './quranLibrary';
 
@@ -70,15 +82,6 @@ type Entry = ReadingRow | 'empty';
 // Rows have no local reading state. All content comes from the current item.
 const keyFor = (entry: Entry, index: number) =>
   typeof entry === 'string' ? entry : index < 12 ? 'slot' + index : entry.key;
-const sky = '#082432';
-
-function enter(distance: number, duration: number, delay = 0) {
-  return FadeInDown.duration(duration)
-    .delay(delay)
-    .withInitialValues({ transform: [{ translateY: distance }] })
-    .easing(Easing.bezier(...motion.soft));
-}
-
 const DownloadStatus = memo(function DownloadStatusView() {
   const navigation = useNavigation<Nav>();
   const c = useHomeTheme();
@@ -122,23 +125,19 @@ const StartReading = memo(function StartReadingView({
   scroll: SharedValue<number>;
   open: (surah: number, ayah: number) => void;
 }) {
+  const { solar } = useThemePalette();
   const { resume, surah, ayah } = library;
   const { width, fontScale } = useWindowDimensions();
-  const reduced = useReducedMotion();
   const narrow = width < 366 || fontScale > 1.14;
-  const artWidth = Math.min(212, Math.round(width * (narrow ? 0.44 : 0.49)));
-  const fade = useAnimatedStyle(() => ({
-    opacity: reduced ? 1 : 1 - phase(scroll.value, 46, 180),
-    pointerEvents:
-      !reduced && scroll.value > 145 ? ('none' as const) : ('auto' as const),
-    transform: [
-      {
-        translateY: reduced
-          ? 0
-          : Math.max(0, Math.min(16, scroll.value * 0.11)),
-      },
-    ],
-  }));
+  const artWidth = tabArtWidth(width, narrow);
+  const nameBase = narrow ? 30 : 36;
+  const nameSize = tabNameSize(
+    surah.englishName,
+    width,
+    fontScale,
+    artWidth,
+    narrow,
+  );
   const label = resume ? 'Continue reading' : 'Start reading';
   const detail = resume
     ? `Ayah ${ayah} of ${surah.numberOfAyahs}  ·  Para ${juzForAyah(
@@ -147,56 +146,55 @@ const StartReading = memo(function StartReadingView({
       )}`
     : `${surah.numberOfAyahs} ayahs  ·  Para 1`;
   return (
-    <View style={s.sky}>
-      <View
-        style={[
-          s.scene,
-          {
-            minHeight: Math.max(220, (artWidth * 254) / 208 + 16),
-            paddingRight: artWidth + 2,
-          },
-        ]}
-      >
+    <View style={[hero.sky, solar?.header]}>
+      <View style={[hero.scene, tabSceneSize(artWidth)]}>
         <ReadingWindow width={artWidth} scroll={scroll} />
-        <Animated.View style={fade}>
-          <Animated.View entering={reduced ? undefined : enter(10, 510, 28)}>
-            <View style={s.eyebrow}>
-              <Bookmark
-                size={15}
-                color={ink.accent}
-                fill={resume ? ink.accent : 'none'}
-                strokeWidth={1.7}
-              />
-              <Text style={s.kicker} maxFontSizeMultiplier={1.3}>
-                {resume ? 'Last Read' : 'Begin here'}
-              </Text>
-            </View>
+        <HeroCopy scroll={scroll}>
+          <View style={hero.eyebrow}>
+            <Bookmark
+              size={15}
+              color={ink.accent}
+              fill={resume ? ink.accent : 'none'}
+              strokeWidth={1.7}
+            />
+            <Text style={hero.kicker} maxFontSizeMultiplier={1.3}>
+              {resume ? 'Last Read' : 'Begin here'}
+            </Text>
+          </View>
+          <Text
+            style={[
+              hero.name,
+              narrow && hero.narrow,
+              nameSize < nameBase && {
+                fontSize: nameSize,
+                lineHeight: Math.round(nameSize * 1.22),
+              },
+            ]}
+            // Two lines let Android split names like Aal-i-Imraan mid-word.
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.6}
+            maxFontSizeMultiplier={1.3}
+          >
+            {surah.englishName}
+          </Text>
+          <Text style={hero.verse}>{detail}</Text>
+          <MotionPressable
+            accessibilityLabel={`${label}, ${surah.englishName}, ${detail}`}
+            style={hero.action}
+            onPress={() => open(surah.number, ayah)}
+          >
             <Text
-              style={[s.name, narrow && s.narrow]}
-              numberOfLines={2}
+              numberOfLines={1}
               adjustsFontSizeToFit
+              style={hero.actionText}
               maxFontSizeMultiplier={1.3}
             >
-              {surah.englishName}
+              {resume ? 'Continue' : narrow ? 'Read' : 'Start reading'}
             </Text>
-            <Text style={s.verse}>{detail}</Text>
-            <MotionPressable
-              accessibilityLabel={`${label}, ${surah.englishName}, ${detail}`}
-              style={s.action}
-              onPress={() => open(surah.number, ayah)}
-            >
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                style={s.actionText}
-                maxFontSizeMultiplier={1.3}
-              >
-                {resume ? 'Continue' : narrow ? 'Read' : 'Start reading'}
-              </Text>
-              <ArrowRight color={ink.paper} size={17} strokeWidth={2.2} />
-            </MotionPressable>
-          </Animated.View>
-        </Animated.View>
+            <ArrowRight color={ink.paper} size={17} strokeWidth={2.2} />
+          </MotionPressable>
+        </HeroCopy>
       </View>
     </View>
   );
@@ -215,12 +213,12 @@ function Shortcuts({ library }: { library: Library }) {
         style={s.shortcut}
         onPress={() => navigation.navigate('MushafReader', {})}
       >
-        <View style={[s.icon, { backgroundColor: c.soft }]}>
+        <View style={s.icon}>
           <BookOpen size={21} color={c.accent} strokeWidth={1.8} />
         </View>
         <View style={s.copy}>
           <Text style={[s.shortTitle, { color: c.ink }]}>Mushaf</Text>
-          <Text style={[s.caption, { color: c.muted }]}>Page by Page</Text>
+          <Text style={[s.caption, { color: c.muted }]}>Page {page}</Text>
         </View>
         {!narrow && <ChevronRight size={16} color={c.muted} />}
       </MotionPressable>
@@ -235,13 +233,13 @@ function Shortcuts({ library }: { library: Library }) {
           })
         }
       >
-        <View style={[s.icon, { backgroundColor: c.ivory }]}>
+        <View style={s.icon}>
           <BookOpenText size={21} color={c.gold} strokeWidth={1.8} />
         </View>
         <View style={s.copy}>
           <Text style={[s.shortTitle, { color: c.ink }]}>Tafseer</Text>
-          <Text style={[s.caption, { color: c.muted }]}>
-            Detailed Explanation
+          <Text style={[s.caption, { color: c.muted }]} numberOfLines={1}>
+            Ayah {surah.number}:{ayah}
           </Text>
         </View>
         {!narrow && <ChevronRight size={16} color={c.muted} />}
@@ -252,10 +250,11 @@ function Shortcuts({ library }: { library: Library }) {
 
 export function QuranHomeScreen() {
   const c = useHomeTheme();
-  const { colors } = useThemePalette();
+  const { colors, solar } = useThemePalette();
   const navigation = useNavigation<Nav>();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
+  const ready = useAfterFirstFrame();
   const [searching, setSearching] = useState(false);
   const searchProgress = useSharedValue(0);
   const [barHeight, setBarHeight] = useState(60);
@@ -271,15 +270,43 @@ export function QuranHomeScreen() {
   const scrollTo = useCallback((y: number, animated: boolean) => {
     list.current?.scrollToOffset({ offset: y, animated });
   }, []);
-  const { active, displayed, select, cover } = useLibrarySection(
+  const drag = useSharedValue(0);
+  const epoch = useSharedValue(0);
+  const railHeight = useSharedValue(54);
+  const interrupt = useRef(() => {});
+  const onSelect = useCallback(() => interrupt.current(), []);
+  const { active, displayed, select, cover, jump } = useLibrarySection(
     offset,
     headerEnd,
     scrollTo,
     reduced,
+    onSelect,
   );
   const [headerHeight, setHeaderHeight] = useState(0);
   const [viewport, setViewport] = useState(0);
   const { width, fontScale } = useWindowDimensions();
+  const swipe = useLibrarySwipe({
+    active,
+    displayed,
+    jump,
+    select,
+    drag,
+    epoch,
+    headerEnd,
+    offset,
+    railHeight,
+    pageWidth: width - insets.left - insets.right,
+    reduced,
+    enabled: ready && !searching,
+  });
+  interrupt.current = swipe.interrupt;
+  const measureRail = useCallback(
+    (height: number) => {
+      railHeight.value = height;
+      setTabHeight(height);
+    },
+    [railHeight],
+  );
   useFocusEffect(
     useCallback(() => {
       const idle = requestIdleCallback(
@@ -310,10 +337,22 @@ export function QuranHomeScreen() {
   }, []);
   const open = useCallback(
     (surahNumber: number, ayahNumber: number) => {
-      close();
+      if (searching) close();
       navigation.navigate('SurahReader', { surahNumber, ayahNumber });
     },
-    [close, navigation],
+    [close, navigation, searching],
+  );
+  const { params } = useRoute<RouteProp<QuranStackParamList, 'QuranHome'>>();
+  // Consume the Profile shortcut once. Later tab visits keep the reader's section.
+  useFocusEffect(
+    useCallback(() => {
+      if (!params?.openBookmarks) return;
+      close();
+      interrupt.current();
+      jump('Saved');
+      scrollTo(0, false);
+      navigation.setParams({ openBookmarks: false });
+    }, [params?.openBookmarks, close, jump, scrollTo, navigation]),
   );
   const openIndex = useCallback(() => {
     close();
@@ -331,11 +370,6 @@ export function QuranHomeScreen() {
     const y = e.contentOffset.y;
     offset.value = Math.min(y, headerEnd.value + 1);
     scroll.value = Math.min(260, y);
-  });
-  const title = useAnimatedStyle(() => {
-    if (reduced) return {};
-    const t = phase(scroll.value, 0, 175);
-    return { transform: [{ scale: 1 - 0.17 * t }] };
   });
   const quickReturn = useAnimatedStyle(() => {
     const t = reduced
@@ -364,15 +398,18 @@ export function QuranHomeScreen() {
       },
     ],
   }));
+  const { slide } = swipe;
   const render = useCallback(
-    ({ item }: { item: Entry }) => {
-      if (item === 'empty')
-        return (
+    ({ item }: { item: Entry }) => (
+      <Animated.View style={slide}>
+        {item === 'empty' ? (
           <EmptySection active={displayed} reset={() => select('Surahs')} />
-        );
-      return <LibraryRow item={item} open={open} />;
-    },
-    [select, displayed, open],
+        ) : (
+          <LibraryRow item={item} open={open} />
+        )}
+      </Animated.View>
+    ),
+    [select, displayed, open, slide],
   );
 
   const libraryHeader = useMemo(
@@ -385,8 +422,8 @@ export function QuranHomeScreen() {
           }}
         >
           <StartReading library={library} scroll={scroll} open={open} />
-          <View style={s.seam}>
-            <View style={[s.paper, { backgroundColor: c.paper }]}>
+          <View style={hero.seam}>
+            <View style={[hero.paper, { backgroundColor: c.paper }]}>
               <Shortcuts library={library} />
               <DownloadStatus />
               {isError && (
@@ -408,9 +445,10 @@ export function QuranHomeScreen() {
     [tabHeight, headerEnd, library, scroll, open, c, isError, refetch],
   );
   return (
-    <View
+    <Animated.View
       style={[
         s.root,
+        solar?.fadePaper && !reduced && motion.paper,
         {
           backgroundColor: c.paper,
           paddingLeft: insets.left,
@@ -425,22 +463,18 @@ export function QuranHomeScreen() {
         importantForAccessibility={searching ? 'no-hide-descendants' : 'auto'}
         accessibilityElementsHidden={searching}
       >
-        <View style={[s.top, { paddingTop: insets.top + 4 }]}>
+        <View
+          style={[
+            hero.top,
+            solar && { backgroundColor: solar.sky },
+            { paddingTop: insets.top + 4 },
+          ]}
+        >
           <Animated.View
-            style={[s.topRow, barStyle]}
+            style={[hero.topRow, barStyle]}
             onLayout={e => setBarHeight(e.nativeEvent.layout.height)}
           >
-            <MotionPressable
-              accessibilityLabel="Quran, back to top"
-              onPress={toTop}
-            >
-              <Animated.Text
-                style={[s.title, title]}
-                maxFontSizeMultiplier={1.3}
-              >
-                Quran
-              </Animated.Text>
-            </MotionPressable>
+            <TabTitle name="Quran" scroll={scroll} toTop={toTop} />
             {library.resume && width > 375 && fontScale <= 1.15 && (
               <Animated.View style={[s.returnWrap, quickReturn]}>
                 <MotionPressable
@@ -449,7 +483,7 @@ export function QuranHomeScreen() {
                   onPress={() => open(library.surah.number, library.ayah)}
                 >
                   <Bookmark color={ink.accent} fill={ink.accent} size={13} />
-                  <Text style={s.kicker}>
+                  <Text style={hero.kicker}>
                     {library.surah.number}:{library.ayah}
                   </Text>
                 </MotionPressable>
@@ -457,44 +491,68 @@ export function QuranHomeScreen() {
             )}
           </Animated.View>
         </View>
-        <View style={s.root}>
-          <Animated.FlatList<Entry>
-            ref={list}
-            pointerEvents={active === displayed ? 'auto' : 'none'}
-            data={data}
-            keyExtractor={keyFor}
-            renderItem={render}
-            showsVerticalScrollIndicator={false}
-            scrollEventThrottle={16}
-            onScroll={onScroll}
-            removeClippedSubviews={false}
-            initialNumToRender={10}
-            maxToRenderPerBatch={10}
-            windowSize={5}
-            updateCellsBatchingPeriod={24}
-            onLayout={e => setViewport(e.nativeEvent.layout.height)}
-            contentContainerStyle={[
-              s.content,
-              { minHeight: viewport + headerHeight },
-            ]}
-            ListHeaderComponent={libraryHeader}
-          />
-          <Animated.View style={[s.pinned, railPosition]}>
-            <LibraryTabs
-              active={active}
-              select={select}
-              measure={setTabHeight}
+        <GestureDetector gesture={swipe.pan}>
+          <View style={[s.root, s.clip]}>
+            <Animated.FlatList<Entry>
+              ref={list}
+              pointerEvents={active === displayed ? 'auto' : 'none'}
+              data={data}
+              keyExtractor={keyFor}
+              renderItem={render}
+              showsVerticalScrollIndicator={false}
+              scrollEventThrottle={16}
+              onScroll={onScroll}
+              removeClippedSubviews={false}
+              initialNumToRender={5}
+              maxToRenderPerBatch={4}
+              windowSize={3}
+              updateCellsBatchingPeriod={48}
+              onLayout={e => setViewport(e.nativeEvent.layout.height)}
+              contentContainerStyle={[
+                s.content,
+                { minHeight: viewport + headerHeight },
+              ]}
+              ListHeaderComponent={libraryHeader}
             />
-          </Animated.View>
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: c.paper },
-              dissolve,
-            ]}
-          />
-        </View>
+            <Animated.View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, swipe.peekFrame]}
+            >
+              {ready && swipe.previous && (
+                <Animated.View style={[s.peek, swipe.before]}>
+                  <PeekRows
+                    section={swipe.previous}
+                    rows={library.rows[swipe.previous]}
+                  />
+                </Animated.View>
+              )}
+              {ready && swipe.next && (
+                <Animated.View style={[s.peek, swipe.after]}>
+                  <PeekRows
+                    section={swipe.next}
+                    rows={library.rows[swipe.next]}
+                  />
+                </Animated.View>
+              )}
+            </Animated.View>
+            <Animated.View style={[s.pinned, railPosition]}>
+              <LibraryTabs
+                active={swipe.highlight}
+                position={swipe.position}
+                select={swipe.go}
+                measure={measureRail}
+              />
+            </Animated.View>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: c.paper },
+                dissolve,
+              ]}
+            />
+          </View>
+        </GestureDetector>
       </View>
       <View
         pointerEvents="none"
@@ -515,32 +573,15 @@ export function QuranHomeScreen() {
         open={open}
         openIndex={openIndex}
       />
-    </View>
+    </Animated.View>
   );
 }
 
 const s = StyleSheet.create({
   root: { flex: 1 },
   pinned: { position: 'absolute', left: 0, right: 0, top: 0 },
-  top: { backgroundColor: sky },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    maxWidth: 660,
-    alignSelf: 'center',
-    width: '100%',
-    paddingHorizontal: 20,
-    minHeight: 60,
-  },
-  title: {
-    ...getFontConfig(fontFamilies.arabic, '700'),
-    fontSize: 34,
-    color: ink.ink,
-    includeFontPadding: false,
-    transformOrigin: 'left center',
-    minHeight: 44,
-  },
+  clip: { overflow: 'hidden' },
+  peek: { position: 'absolute', left: 0, right: 0, top: 0 },
   returnWrap: { flex: 1, paddingLeft: 6, alignItems: 'flex-start' },
   returnLink: {
     flexDirection: 'row',
@@ -548,72 +589,6 @@ const s = StyleSheet.create({
     gap: 6,
     minHeight: 44,
     paddingHorizontal: 7,
-  },
-  sky: {
-    backgroundColor: ink.paper,
-    backgroundImage:
-      'linear-gradient(to bottom, #082432, #0A343A 52%, #052629 84%)',
-  },
-  scene: {
-    maxWidth: 660,
-    width: '100%',
-    alignSelf: 'center',
-    paddingLeft: 20,
-    justifyContent: 'center',
-    paddingTop: 18,
-    paddingBottom: 29,
-    overflow: 'hidden',
-  },
-  eyebrow: {
-    flexDirection: 'row',
-    gap: 6,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  kicker: {
-    ...getFontConfig(fontFamilies.body, '600'),
-    fontSize: 14,
-    color: ink.accent,
-  },
-  name: {
-    ...getFontConfig(fontFamilies.arabic, '700'),
-    fontSize: 36,
-    includeFontPadding: false,
-    color: ink.ink,
-    letterSpacing: -0.6,
-    lineHeight: 44,
-  },
-  narrow: { fontSize: 30, lineHeight: 38 },
-  verse: {
-    ...getFontConfig(fontFamilies.body, '500'),
-    fontSize: 13,
-    lineHeight: 20,
-    color: '#D2E4DC',
-    marginTop: 3,
-  },
-  action: {
-    marginTop: 20,
-    minHeight: 46,
-    alignSelf: 'flex-start',
-    borderRadius: 25,
-    backgroundColor: ink.accent,
-    paddingHorizontal: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-  },
-  actionText: {
-    ...getFontConfig(fontFamilies.body, '700'),
-    fontSize: 14,
-    flexShrink: 1,
-    color: ink.paper,
-  },
-  seam: { backgroundColor: ink.paper, marginTop: -1 },
-  paper: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 20,
   },
   shortcuts: {
     flexDirection: 'row',

@@ -54,7 +54,7 @@ test('heading follows the short arc through north', () => {
 test('alignment cues occur only when entering the threshold, with room for jitter', () => {
   let aligned = false;
   const entries: number[] = [];
-  for (const angle of [8, 2.5, 2.7, 1.5, -4.5, -2, -5, -1]) {
+  for (const angle of [8, 2.5, 2.7, 1.5, -4.5, -2, -7, -1]) {
     const next = isQiblaAligned(angle, aligned);
     if (next && !aligned) entries.push(angle);
     aligned = next;

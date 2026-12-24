@@ -1,765 +1,655 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import dayjs from 'dayjs';
-import { useFocusEffect } from '@react-navigation/native';
-import { CalendarDays, Check, ChevronRight, Flame, ListChecks, X } from 'lucide-react-native';
-import { MonthCalendarModal } from '../../components/molecules/MonthCalendarModal/MonthCalendarModal';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
-import { ToolsSubheader } from '../../components/molecules/ToolsSubheader/ToolsSubheader';
-import { usePrayerTimesHome } from '../../hooks/usePrayerTimesHome';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
-  FIVE_DAILY_PRAYERS,
+  ArrowLeft,
+  CalendarDays,
+  Check,
+  ChevronRight,
+  RotateCcw,
+} from 'lucide-react-native';
+import Animated, {
+  Easing,
+  ZoomIn,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { MonthCalendarModal } from '../../components/molecules/MonthCalendarModal/MonthCalendarModal';
+import { prayers } from '../../components/molecules/prayerIcons';
+import { FocusedStatusBar } from '../../components/atoms/FocusedStatusBar';
+import { AppAlert } from '../../components/organisms/AppAlert/AppAlert';
+import { usePrayerTimesHome } from '../../hooks/usePrayerTimesHome';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { ToolsStackParamList } from '../../navigation/types';
+import {
+  usePrayerTrackerStore,
   type FiveDailyPrayer,
   type PrayerMark,
-  usePrayerTrackerStore,
 } from '../../store/prayerTrackerStore';
 import { useAuthStore } from '../../store/authStore';
-import { pullAndMergePrayer, setPrayerSyncUser } from '../../services/firebase/prayerTrackerCloudSync';
-import { radius } from '../../theme/radius';
-import type { AppPalette } from '../../theme/useThemePalette';
-import type { ResolvedScheme } from '../../theme/useThemePalette';
-import { useThemePalette } from '../../theme/useThemePalette';
-import { spacing } from '../../theme/spacing';
-import { getEncouragementMessage, getPastDayEncouragement } from '../../utils/prayerTrackerMessages';
 import {
-  computeStreak,
-  countTodayProgress,
-  dayQuality,
-  formatPercent,
-  lastNDayKeys,
-  statsForLastNDays,
-  PRAYERS_PER_DAY,
-} from '../../utils/prayerTrackerStats';
-import { getNextSalahFromTodayTimings, getSuggestedLogPrayer } from '../../utils/prayerNextFromTimings';
-import { AppAlert } from '../../components/organisms/AppAlert/AppAlert';
+  pullAndMergePrayer,
+  setPrayerSyncUser,
+} from '../../services/firebase/prayerTrackerCloudSync';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
+import { motion } from '../../theme/motion';
+import { dayjs } from '../../utils/dayjs';
+import { prayerDisplayLabel } from '../../utils/prayerDisplayLabel';
+import { formatHhmmTo12h } from '../../utils/prayerTimesDisplay';
+import { parseTimeOnLocalDay } from '../../utils/prayerSchedule';
+import { getNextSalahFromTodayTimings } from '../../utils/prayerNextFromTimings';
+import { lastNDayKeys } from '../../utils/prayerTrackerStats';
 import { hapticLight, hapticSuccess } from '../../utils/appHaptics';
+import { sanctuary as sky, useHomeTheme } from '../home/homeTheme';
+import { TrackerHistory, TrackerProgress } from './TrackerProgress';
 
-const DISPLAY_NAMES: Record<FiveDailyPrayer, string> = {
-  Fajr: 'Fajr',
-  Dhuhr: 'Zohar',
-  Asr: 'Asr',
-  Maghrib: 'Maghrib',
-  Isha: 'Isha',
+const iso = 'YYYY-MM-DD';
+const ink = '#082432';
+const pressed = { opacity: 0.68 };
+const weekDays = 7;
+
+const Week = memo(function DateStrip({
+  today,
+  selected,
+  select,
+  width,
+  large,
+}: {
+  today: string;
+  selected: string;
+  select: (key: string) => void;
+  width: number;
+  large: boolean;
+}) {
+  const earliest = dayjs(today).subtract(400, 'day').format(iso);
+  const offset = Math.floor(
+    dayjs(today).diff(dayjs(selected), 'day') / weekDays,
+  );
+  const dates = useMemo(() => {
+    const end = dayjs(today)
+      .subtract(offset * weekDays, 'day')
+      .format(iso);
+    return lastNDayKeys(end, weekDays)
+      .reverse()
+      .map(key => ({
+        key,
+        label: dayjs(key).format('ddd'),
+        number: dayjs(key).date(),
+        name: dayjs(key).format('dddd, D MMMM YYYY'),
+      }));
+  }, [today, offset]);
+  const target = dates.findIndex(d => d.key === selected);
+  const index = useSharedValue(target);
+  const reduced = useReducedMotion();
+  useEffect(() => {
+    index.value = reduced
+      ? target
+      : withTiming(target, {
+          duration: 220,
+          easing: Easing.bezier(...motion.soft),
+        });
+  }, [target, index, reduced]);
+  const step = width / weekDays;
+  const indicator = useAnimatedStyle(() => ({
+    transform: [{ translateX: index.value * step }],
+  }));
+  return (
+    <View style={s.week}>
+      <Animated.View
+        pointerEvents="none"
+        style={[s.indicator, { width: step - 4 }, indicator]}
+      />
+      {dates.map(({ key, label, number, name }) => {
+        const active = key === selected;
+        const disabled = key < earliest;
+        return (
+          <Pressable
+            key={key}
+            accessibilityRole="button"
+            accessibilityLabel={name + (key === today ? ', today' : '')}
+            accessibilityState={{ selected: active, disabled }}
+            disabled={disabled}
+            onPress={() => select(key)}
+            style={({ pressed: down }) => [
+              s.day,
+              down && pressed,
+              disabled && s.disabled,
+            ]}
+          >
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[s.weekday, { color: active ? sky.accent : sky.muted }]}
+            >
+              {large ? label[0] : label}
+            </Text>
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[s.number, { color: active ? sky.accent : sky.ink }]}
+            >
+              {number}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+});
+
+type RowProps = {
+  item: (typeof prayers)[number];
+  status?: PrayerMark;
+  active: boolean;
+  time?: string;
+  upcoming: boolean;
+  onMark: (name: FiveDailyPrayer, mark: PrayerMark) => void;
+  stack: boolean;
 };
-
-const HISTORY_DAYS = 28;
+const PrayerRow = memo(function DailyRow({
+  item,
+  status,
+  active,
+  time,
+  upcoming,
+  onMark,
+  stack,
+}: RowProps) {
+  const [name, Icon] = item;
+  const label = prayerDisplayLabel(name);
+  const c = useHomeTheme();
+  const prayed = status === 'prayed';
+  const missed = status === 'missed';
+  const reduced = useReducedMotion();
+  const sub = time ?? (prayed ? 'Prayed' : missed ? 'Missed' : 'Unmarked');
+  return (
+    <View style={[s.row, { borderBottomColor: c.line }, stack && s.stack]}>
+      <View style={s.identity}>
+        <View style={[s.icon, { backgroundColor: active ? c.ivory : c.soft }]}>
+          <Icon
+            size={21}
+            color={active ? c.gold : c.accent}
+            strokeWidth={1.9}
+          />
+        </View>
+        <View style={s.names}>
+          <Text style={[s.name, { color: c.ink }]}>{label}</Text>
+          <Text style={[s.sub, { color: active ? c.gold : c.muted }]}>
+            {sub}
+            {active ? ' · Now' : ''}
+          </Text>
+        </View>
+      </View>
+      {upcoming && !status ? (
+        <Text style={[s.later, { color: c.muted }]}>Upcoming</Text>
+      ) : (
+        <View style={s.actions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: missed }}
+            accessibilityLabel={
+              (missed ? 'Undo missed ' : 'Mark as missed, ') + label
+            }
+            disabled={upcoming && !missed}
+            onPress={() => onMark(name, 'missed')}
+            style={({ pressed: down }) => [
+              s.action,
+              upcoming && !missed && s.disabled,
+              down && pressed,
+            ]}
+          >
+            <View style={[s.pill, missed && { backgroundColor: c.ivory }]}>
+              <Text
+                style={[s.actionText, { color: missed ? c.gold : c.muted }]}
+              >
+                Missed
+              </Text>
+            </View>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: prayed }}
+            accessibilityLabel={
+              (prayed ? 'Undo prayed ' : 'Mark as prayed, ') + label
+            }
+            disabled={upcoming && !prayed}
+            onPress={() => onMark(name, 'prayed')}
+            style={({ pressed: down }) => [
+              s.action,
+              upcoming && !prayed && s.disabled,
+              down && pressed,
+            ]}
+          >
+            <View
+              style={[s.pill, { backgroundColor: prayed ? c.accent : c.soft }]}
+            >
+              {prayed ? (
+                <Animated.View
+                  entering={reduced ? undefined : ZoomIn.duration(185)}
+                >
+                  <Check size={16} strokeWidth={2.8} color={c.paper} />
+                </Animated.View>
+              ) : (
+                <View style={[s.emptyMark, { borderColor: c.accent }]} />
+              )}
+              <Text
+                style={[s.actionText, { color: prayed ? c.paper : c.accent }]}
+              >
+                Prayed
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+});
 
 export function PrayerTrackerScreen() {
-  const { colors: c, scheme } = useThemePalette();
-  const styles = useMemo(() => createPrayerTrackerStyles(c, scheme), [c, scheme]);
-  const heroOnFill = scheme === 'dark' ? c.onPrimaryContainer : c.onPrimary;
-
-  const todayKey = dayjs().format('YYYY-MM-DD');
-  const minHistoryKey = dayjs(todayKey).subtract(400, 'day').format('YYYY-MM-DD');
-
-  const [selectedKey, setSelectedKey] = useState(todayKey);
-  const [calendarOpen, setCalendarOpen] = useState(false);
-
+  const nav = useNavigation<NativeStackNavigationProp<ToolsStackParamList>>();
+  const c = useHomeTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const { top, left, right } = useSafeAreaInsets();
+  const gutter = Math.max(18, left, right);
+  const bodyWidth = Math.min(620, width - 2 * gutter);
+  const stack = bodyWidth / fontScale < 304;
+  const { clockTime, todayTimings, tomorrowTimings, hero, nowBeforeFajr } =
+    usePrayerTimesHome();
+  const today = dayjs(clockTime).format(iso);
+  const yesterday = dayjs(clockTime).subtract(1, 'day').format(iso);
+  const earliest = dayjs(clockTime).subtract(400, 'day').format(iso);
+  // Null follows the local clock. A deliberate history selection remains
+  // pinned to that date on resume or across midnight.
+  const [history, setHistory] = useState<string | null>(null);
+  const selected =
+    history && history < today && history >= earliest ? history : today;
+  const live = selected === today;
+  const log = usePrayerTrackerStore(st => st.byDay[selected]);
+  const [calendar, setCalendar] = useState(false);
+  const select = useCallback(
+    (key: string) => {
+      setHistory(key === today ? null : key);
+    },
+    [today],
+  );
+  const [ready, setReady] = useState(false);
+  // Keep history and network reconciliation out of the native push. Some
+  // direct entries (e.g. restored stacks) do not emit transitionEnd.
   useEffect(() => {
-    if (selectedKey > todayKey) setSelectedKey(todayKey);
-  }, [todayKey, selectedKey]);
-
-  const uid = useAuthStore(s => s.firebaseUser?.uid ?? null);
-
-  const byDay = usePrayerTrackerStore(s => s.byDay);
-  const markPrayer = usePrayerTrackerStore(s => s.markPrayer);
-  const resetDay = usePrayerTrackerStore(s => s.resetDay);
-
-  const { todayTimings, coords } = usePrayerTimesHome();
-
-  const selectedLog = byDay[selectedKey];
-  const progress = countTodayProgress(selectedLog);
-
-  const streak = useMemo(() => computeStreak(byDay, todayKey), [byDay, todayKey]);
-  const weekly = useMemo(() => statsForLastNDays(byDay, todayKey, 7), [byDay, todayKey]);
-  const monthly = useMemo(() => statsForLastNDays(byDay, todayKey, 30), [byDay, todayKey]);
-
-  const messageSeed = dayjs().date() + dayjs().month() * 31 + streak * 7;
-  const headline = useMemo(() => {
-    if (selectedKey < todayKey) {
-      return getPastDayEncouragement(progress.prayed, progress.missed, progress.pending);
-    }
-    return getEncouragementMessage(
-      {
-        streak,
-        todayPrayed: progress.prayed,
-        todayMissed: progress.missed,
-        todayPending: progress.pending,
-        weekly,
-        monthly,
-      },
-      messageSeed,
-    );
-  }, [
-    selectedKey,
-    todayKey,
-    streak,
-    progress.prayed,
-    progress.missed,
-    progress.pending,
-    weekly,
-    monthly,
-    messageSeed,
-  ]);
-
-  const weekKeys = useMemo(() => lastNDayKeys(todayKey, 7), [todayKey]);
-
-  const dayChips = useMemo(() => {
-    const keys: string[] = [];
-    for (let i = HISTORY_DAYS - 1; i >= 0; i--) {
-      keys.push(dayjs(todayKey).subtract(i, 'day').format('YYYY-MM-DD'));
-    }
-    return keys;
-  }, [todayKey]);
-
-  const nextSalah = useMemo(() => {
-    if (!todayTimings || selectedKey !== todayKey) return null;
-    return getNextSalahFromTodayTimings(new Date(), todayTimings);
-  }, [todayTimings, selectedKey, todayKey]);
-
-  const suggestedPrayer = useMemo(() => {
-    if (!todayTimings || selectedKey !== todayKey) return null;
-    return getSuggestedLogPrayer(new Date(), todayTimings);
-  }, [todayTimings, selectedKey, todayKey]);
-
+    const fallback = setTimeout(() => setReady(true), 500);
+    const unsubscribe = nav.addListener('transitionEnd', ({ data }) => {
+      if (!data.closing) {
+        clearTimeout(fallback);
+        setReady(true);
+      }
+    });
+    return () => {
+      clearTimeout(fallback);
+      unsubscribe();
+    };
+  }, [nav]);
+  const uid = useAuthStore(st => st.firebaseUser?.uid ?? null);
   useFocusEffect(
     useCallback(() => {
       setPrayerSyncUser(uid);
-      if (uid) void pullAndMergePrayer(uid);
-    }, [uid]),
+      if (!uid || !ready) return;
+      const task = requestIdleCallback(
+        () => {
+          pullAndMergePrayer(uid);
+        },
+        { timeout: 1000 },
+      );
+      return () => cancelIdleCallback(task);
+    }, [ready, uid]),
   );
 
-  const onMark = (prayer: FiveDailyPrayer, status: PrayerMark) => {
-    const cur = selectedLog?.[prayer];
-    if (cur === status) {
-      hapticLight();
-      markPrayer(selectedKey, prayer, 'clear');
-    } else {
-      if (status === 'prayed') hapticSuccess();
+  const rows = useMemo(
+    () =>
+      prayers.map(item => ({
+        item,
+        time: todayTimings ? formatHhmmTo12h(todayTimings[item[0]]) : undefined,
+        start: todayTimings
+          ? parseTimeOnLocalDay(
+              todayTimings[item[0]],
+              dayjs(today).toDate(),
+            ).getTime()
+          : 0,
+      })),
+    [today, todayTimings],
+  );
+  const next = useMemo(
+    () =>
+      todayTimings
+        ? getNextSalahFromTodayTimings(
+            new Date(clockTime),
+            todayTimings,
+            tomorrowTimings,
+          )
+        : null,
+    [clockTime, todayTimings, tomorrowTimings],
+  );
+  const nextLabel = next
+    ? prayerDisplayLabel(next.name) +
+      (dayjs(next.at).format(iso) !== today ? ' tomorrow' : '') +
+      ' · ' +
+      next.label12h
+    : null;
+  const mark = useCallback(
+    (prayer: FiveDailyPrayer, value: PrayerMark) => {
+      const state = usePrayerTrackerStore.getState();
+      const previous = state.byDay[selected]?.[prayer];
+      // Never apply a tap from an old view to a different day or a newly
+      // merged entry. The next render will show the current state.
+      if (dayjs().format(iso) !== today || previous !== log?.[prayer]) return;
+      const action = previous === value ? 'clear' : value;
+      if (
+        action !== 'clear' &&
+        selected === today &&
+        todayTimings &&
+        parseTimeOnLocalDay(todayTimings[prayer], new Date()).getTime() >
+          Date.now()
+      )
+        return;
+      state.markPrayer(selected, prayer, action);
+      if (action === 'prayed') hapticSuccess();
       else hapticLight();
-      markPrayer(selectedKey, prayer, status);
-    }
-  };
-
-  const onResetDay = () => {
-    const label = dayjs(selectedKey).format('MMM D');
+    },
+    [log, selected, today, todayTimings],
+  );
+  function reset() {
     AppAlert.show(
-      `Reset ${label}?`,
-      'Clears all ✓ / ✗ marks for this day.',
+      'Reset ' + dayjs(selected).format('D MMM YYYY') + '?',
+      'This clears the prayer marks for this day only.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Reset',
           style: 'destructive',
-          onPress: () => resetDay(selectedKey),
+          onPress: () => usePrayerTrackerStore.getState().resetDay(selected),
         },
       ],
-      { variant: 'confirmation' }
+      { variant: 'confirmation' },
     );
-  };
-
-  const yesterdayKey = dayjs(todayKey).subtract(1, 'day').format('YYYY-MM-DD');
-  const sectionTitle =
-    selectedKey === todayKey
-      ? 'Today'
-      : selectedKey === yesterdayKey
-        ? 'Yesterday'
-        : dayjs(selectedKey).format('MMM D');
-
+  }
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.pad}>
-        <ToolsSubheader title="Prayer tracker" subtitle="Log · streaks · reminders · history" />
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipScroll}
-          style={styles.chipBar}>
-          {dayChips.map(key => {
-            const sel = key === selectedKey;
-            const isToday = key === todayKey;
-            return (
-              <Pressable
-                key={key}
-                onPress={() => setSelectedKey(key)}
-                style={[styles.dayChip, sel && styles.dayChipSel]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: sel }}
-                accessibilityLabel={dayjs(key).format('MMMM D')}>
-                <SazdaText
-                  variant="caption"
-                  color={sel ? 'onSecondaryContainer' : 'onSurfaceVariant'}
-                  style={styles.dayChipDow}>
-                  {dayjs(key).format('ddd')}
-                </SazdaText>
-                <SazdaText variant="titleSm" color={sel ? 'onSecondaryContainer' : 'primary'} style={styles.dayChipNum}>
-                  {dayjs(key).date()}
-                </SazdaText>
-                {isToday ? (
-                  <SazdaText variant="caption" color={sel ? 'onSecondaryContainer' : 'secondary'} style={styles.todayTag}>
-                    Now
-                  </SazdaText>
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
+    <View style={[s.root, { backgroundColor: c.paper }]}>
+      <FocusedStatusBar barStyle="light-content" />
+      <View
+        style={[
+          s.header,
+          { paddingTop: top + 3, paddingHorizontal: gutter - 7 },
+        ]}
+      >
         <Pressable
-          onPress={() => setCalendarOpen(true)}
-          style={({ pressed }) => [styles.calendarLink, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityLabel="Open calendar">
-          <CalendarDays size={20} color={c.primary} strokeWidth={2} />
-          <SazdaText variant="bodyMedium" color="primary" style={styles.calendarLinkText}>
-            Calendar · jump to any day
-          </SazdaText>
-          <ChevronRight size={18} color={c.primary} />
+          accessibilityLabel="Back"
+          onPress={() => nav.goBack()}
+          style={({ pressed: down }) => [s.hit, down && pressed]}
+        >
+          <ArrowLeft size={23} color={sky.ink} />
         </Pressable>
-
-        <MonthCalendarModal
-          visible={calendarOpen}
-          onClose={() => setCalendarOpen(false)}
-          selectedKey={selectedKey}
-          maxKey={todayKey}
-          minKey={minHistoryKey}
-          onSelectDate={setSelectedKey}
-        />
-
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}>
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={styles.streakBlock}>
-                <Flame size={28} color={c.secondaryContainer} />
-                <SazdaText variant="displayLg" color={heroOnFill} style={styles.streakNum}>
-                  {streak}
-                </SazdaText>
-                <SazdaText variant="label" color={heroOnFill} style={styles.streakLabel}>
-                  day streak
-                </SazdaText>
-              </View>
-              <View style={styles.heroMessageWrap}>
-                <SazdaText variant="bodyMedium" color={heroOnFill} style={styles.heroMessage}>
-                  {headline}
-                </SazdaText>
-              </View>
-            </View>
-            <SazdaText variant="caption" color={heroOnFill} style={styles.heroFoot}>
-              Streak uses real today ({dayjs(todayKey).format('MMM D')}) — 5/5 prayed = perfect day.
-            </SazdaText>
-          </View>
-
-          {selectedKey === todayKey && todayTimings ? (
-            <View style={styles.nextCard}>
-              <SazdaText variant="caption" color="onSurfaceVariant" style={styles.nextKicker}>
-                Next salah (auto from your times)
-              </SazdaText>
-              {nextSalah ? (
-                <>
-                  <SazdaText variant="headlineMedium" color="primary" style={styles.nextTitle}>
-                    {DISPLAY_NAMES[nextSalah.name]} · {nextSalah.label12h}
-                  </SazdaText>
-                  <SazdaText variant="bodyMedium" color="onSurfaceVariant" style={styles.nextSub}>
-                    Log {DISPLAY_NAMES[nextSalah.name]} after you pray — tap ✓ when you&apos;re done.
-                  </SazdaText>
-                </>
-              ) : (
-                <SazdaText variant="bodyMedium" color="onSurfaceVariant">
-                  Times loading…
-                </SazdaText>
-              )}
-            </View>
-          ) : selectedKey === todayKey && !coords ? (
-            <View style={styles.nextCardMuted}>
-              <SazdaText variant="bodyMedium" color="onSurfaceVariant">
-                Enable location on Home for live next-salah hints here.
-              </SazdaText>
-            </View>
-          ) : null}
-
-          {selectedKey === todayKey && suggestedPrayer ? (
-            <Text style={styles.suggestHint}>
-              <Text style={styles.suggestHintMuted}>Suggested to log now: </Text>
-              <Text style={styles.suggestHintBold}>{DISPLAY_NAMES[suggestedPrayer]}</Text>
-            </Text>
-          ) : null}
-
-          <View style={styles.section}>
-            <View style={styles.sectionHead}>
-              <ListChecks size={22} color={c.primary} strokeWidth={2} />
-              <SazdaText variant="headlineMedium" color="primary" style={styles.sectionTitle}>
-                {sectionTitle}
-              </SazdaText>
-            </View>
-            <SazdaText variant="caption" color="onSurfaceVariant" style={styles.dateLine}>
-              {dayjs(selectedKey).format('dddd, MMMM D, YYYY')}
-            </SazdaText>
-            <View style={styles.todayCard}>
-              {FIVE_DAILY_PRAYERS.map((prayer, index) => {
-                const status = selectedLog?.[prayer];
-                const isLast = index === FIVE_DAILY_PRAYERS.length - 1;
-                const suggest = selectedKey === todayKey && suggestedPrayer === prayer;
-                return (
-                  <View
-                    key={prayer}
-                    style={[
-                      styles.prayerRow,
-                      !isLast && styles.prayerRowBorder,
-                      suggest && styles.prayerRowSuggest,
-                    ]}>
-                    <SazdaText variant="bodyMedium" color="onSurface" style={styles.prayerName}>
-                      {DISPLAY_NAMES[prayer]}
-                      {suggest ? ' · now' : ''}
-                    </SazdaText>
-                    <View style={styles.rowActions}>
-                      <Pressable
-                        onPress={() => onMark(prayer, 'prayed')}
-                        style={({ pressed }) => [
-                          styles.markBtn,
-                          status === 'prayed' && styles.markBtnPrayed,
-                          pressed && styles.pressed,
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${DISPLAY_NAMES[prayer]} prayed`}>
-                        <Check
-                          size={20}
-                          color={status === 'prayed' ? c.onSecondaryContainer : c.primary}
-                          strokeWidth={2.5}
-                        />
-                      </Pressable>
-                      <Pressable
-                        onPress={() => onMark(prayer, 'missed')}
-                        style={({ pressed }) => [
-                          styles.markBtn,
-                          status === 'missed' && styles.markBtnMissed,
-                          pressed && styles.pressed,
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${DISPLAY_NAMES[prayer]} missed`}>
-                        <X
-                          size={20}
-                          color={status === 'missed' ? c.onPrimary : c.onSurfaceVariant}
-                          strokeWidth={2.5}
-                        />
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })}
-              <View style={styles.todaySummary}>
-                <SazdaText variant="bodyMedium" color="onSurfaceVariant">
-                  {progress.prayed}/{PRAYERS_PER_DAY} prayed
-                  {progress.missed > 0 ? ` · ${progress.missed} missed` : ''}
-                  {progress.pending > 0 ? ` · ${progress.pending} pending` : ''}
-                </SazdaText>
-              </View>
-              <Pressable onPress={onResetDay} style={styles.resetLink} accessibilityRole="button">
-                <SazdaText variant="caption" color="secondary" style={styles.resetLinkText}>
-                  Reset this day
-                </SazdaText>
-              </Pressable>
-            </View>
-          </View>
-
-
-
-          <View style={styles.section}>
-            <SazdaText variant="headlineMedium" color="primary" style={styles.sectionTitleBare}>
-              Last 7 days
-            </SazdaText>
-            <SazdaText variant="caption" color="onSurfaceVariant" style={styles.statsSub}>
-              {weekly.perfectDays} perfect · {formatPercent(weekly.prayed, weekly.maxPrayers)} completion
-            </SazdaText>
-            <View style={styles.weekStrip}>
-              {weekKeys.map(key => {
-                const q = dayQuality(byDay[key]);
-                const isToday = key === todayKey;
-                const label = dayjs(key).format('ddd');
-                return (
-                  <View key={key} style={styles.weekCell}>
-                    <SazdaText variant="caption" color="onSurfaceVariant" style={styles.weekDow}>
-                      {label}
-                    </SazdaText>
-                    <View style={[styles.weekDotOuter, isToday && styles.weekDotOuterToday]}>
-                      <View
-                        style={[
-                          styles.weekDot,
-                          q === 'perfect' && styles.dotPerfect,
-                          q === 'partial' && styles.dotPartial,
-                          q === 'allMissed' && styles.dotMissed,
-                          q === 'empty' && styles.dotEmpty,
-                        ]}
-                      />
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-
-          <View style={styles.statsCard}>
-            <SazdaText variant="titleSm" color="primary" style={styles.statsCardTitle}>
-              This week
-            </SazdaText>
-            <View style={styles.statsGrid}>
-              <StatCell s={styles} label="Prayers logged" value={`${weekly.prayed} / ${weekly.maxPrayers}`} />
-              <StatCell s={styles} label="Perfect days" value={String(weekly.perfectDays)} />
-              <StatCell s={styles} label="Missed marks" value={String(weekly.missed)} />
-              <StatCell s={styles} label="Completion" value={formatPercent(weekly.prayed, weekly.maxPrayers)} />
-            </View>
-          </View>
-
-          <View style={styles.statsCard}>
-            <SazdaText variant="titleSm" color="primary" style={styles.statsCardTitle}>
-              Last 30 days
-            </SazdaText>
-            <View style={styles.statsGrid}>
-              <StatCell s={styles} label="Prayers logged" value={`${monthly.prayed} / ${monthly.maxPrayers}`} />
-              <StatCell s={styles} label="Perfect days" value={String(monthly.perfectDays)} />
-              <StatCell s={styles} label="Days with logs" value={String(monthly.daysTouched)} />
-              <StatCell s={styles} label="Completion" value={formatPercent(monthly.prayed, monthly.maxPrayers)} />
-            </View>
-          </View>
-        </ScrollView>
+        <Text accessibilityRole="header" style={s.title}>
+          Prayer tracker
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open calendar"
+          onPress={() => setCalendar(true)}
+          style={({ pressed: down }) => [s.hit, down && pressed]}
+        >
+          <CalendarDays size={23} color={sky.accent} />
+        </Pressable>
       </View>
-    </SafeAreaView>
-  );
-}
-
-function createPrayerTrackerStyles(c: AppPalette, scheme: ResolvedScheme) {
-  const heroFill = scheme === 'dark' ? c.primaryContainer : c.primary;
-  const hairline08 = scheme === 'dark' ? 'rgba(142,207,178,0.12)' : 'rgba(0, 53, 39, 0.08)';
-  const hairline06 = scheme === 'dark' ? 'rgba(142,207,178,0.1)' : 'rgba(0, 53, 39, 0.06)';
-  const suggestBg = scheme === 'dark' ? 'rgba(212,175,55,0.12)' : 'rgba(254, 214, 91, 0.18)';
-
-  return StyleSheet.create({
-  safe: { flex: 1, backgroundColor: c.surface },
-  pad: { flex: 1, paddingHorizontal: spacing.lg },
-  chipBar: { maxHeight: 88, marginBottom: spacing.sm },
-  chipScroll: {
-    gap: spacing.sm,
-    paddingVertical: spacing.sm,
-    paddingRight: spacing.lg,
-  },
-  dayChip: {
-    width: 56,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    backgroundColor: c.surfaceContainerLow,
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  dayChipSel: {
-    backgroundColor: c.secondaryContainer,
-    borderColor: 'rgba(115, 92, 0, 0.25)',
-  },
-  dayChipDow: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-  dayChipNum: { fontWeight: '800', marginTop: 2 },
-  todayTag: { fontSize: 8, fontWeight: '800', marginTop: 2 },
-  calendarLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  calendarLinkText: { flex: 1, fontWeight: '600' },
-  scroll: { flex: 1 },
-  scrollContent: {
-    paddingBottom: spacing.x3xl,
-    gap: spacing.lg,
-  },
-  heroCard: {
-    backgroundColor: heroFill,
-    borderRadius: radius.md + 10,
-    padding: spacing.xl,
-    gap: spacing.md,
-    shadowColor: scheme === 'dark' ? 'rgba(0,0,0,0.35)' : 'rgba(0, 53, 39, 0.2)',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 1,
-    shadowRadius: 28,
-    elevation: 8,
-  },
-  heroTop: {
-    flexDirection: 'row',
-    gap: spacing.lg,
-    alignItems: 'flex-start',
-  },
-  streakBlock: {
-    alignItems: 'center',
-    minWidth: 72,
-  },
-  streakNum: {
-    fontSize: 44,
-    lineHeight: 48,
-    fontWeight: '900',
-    marginTop: spacing.xs,
-  },
-  streakLabel: {
-    opacity: 0.85,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    fontSize: 10,
-    marginTop: 2,
-  },
-  heroMessageWrap: { flex: 1, minWidth: 0, justifyContent: 'center' },
-  heroMessage: {
-    lineHeight: 22,
-    opacity: 0.95,
-  },
-  heroFoot: {
-    opacity: 0.72,
-    lineHeight: 16,
-    fontSize: 11,
-  },
-  nextCard: {
-    backgroundColor: c.surfaceContainerLow,
-    borderRadius: radius.md + 6,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: hairline08,
-    gap: spacing.xs,
-  },
-  nextCardMuted: {
-    backgroundColor: c.surfaceContainerLow,
-    borderRadius: radius.md + 6,
-    padding: spacing.md,
-  },
-  nextKicker: {
-    fontWeight: '800',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    fontSize: 10,
-  },
-  nextTitle: { fontWeight: '800', marginTop: spacing.xs },
-  nextSub: { lineHeight: 20, marginTop: spacing.xs },
-  suggestHint: { textAlign: 'center', marginTop: -spacing.sm, fontSize: 12 },
-  suggestHintMuted: { color: c.secondary, fontWeight: '600' },
-  suggestHintBold: { color: c.primary, fontWeight: '800' },
-  section: {
-    gap: spacing.sm,
-  },
-  sectionHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  sectionTitle: { fontWeight: '800' },
-  sectionTitleBare: { fontWeight: '800' },
-  dateLine: {
-    marginBottom: spacing.xs,
-    opacity: 0.88,
-  },
-  todayCard: {
-    backgroundColor: c.surfaceContainerLow,
-    borderRadius: radius.md + 6,
-    borderWidth: 1,
-    borderColor: hairline06,
-    overflow: 'hidden',
-  },
-  prayerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.lg,
-  },
-  prayerRowBorder: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: hairline08,
-  },
-  prayerRowSuggest: {
-    backgroundColor: suggestBg,
-  },
-  prayerName: { fontWeight: '700', flex: 1 },
-  rowActions: { flexDirection: 'row', gap: spacing.sm },
-  markBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    backgroundColor: c.surfaceContainerHighest,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  markBtnPrayed: {
-    backgroundColor: c.secondaryContainer,
-    borderColor: 'rgba(115, 92, 0, 0.25)',
-  },
-  markBtnMissed: {
-    backgroundColor: c.error,
-    borderColor: 'rgba(186, 26, 26, 0.35)',
-  },
-  pressed: { opacity: 0.88 },
-  todaySummary: {
-    padding: spacing.lg,
-    paddingTop: spacing.md,
-  },
-  resetLink: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.md,
-    alignSelf: 'flex-start',
-  },
-  resetLinkText: {
-    fontWeight: '700',
-    textDecorationLine: 'underline',
-  },
-  reminderCard: {
-    backgroundColor: c.surfaceContainerLow,
-    borderRadius: radius.md + 8,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: hairline06,
-    gap: spacing.md,
-  },
-  reminderHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  reminderTitle: { flex: 1, fontWeight: '800' },
-  reminderSub: { lineHeight: 18, opacity: 0.9 },
-  leadLabel: { fontWeight: '700', marginTop: spacing.xs },
-  leadRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  leadChip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.full,
-    backgroundColor: c.surface,
-    borderWidth: 1,
-    borderColor: 'rgba(0, 53, 39, 0.1)',
-  },
-  leadChipOn: {
-    backgroundColor: c.secondaryContainer,
-    borderColor: 'rgba(115, 92, 0, 0.3)',
-  },
-  leadChipText: { fontWeight: '800' },
-  reminderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: hairline08,
-  },
-  reminderPrayer: { fontWeight: '600' },
-  statsSub: { marginBottom: spacing.sm },
-  weekStrip: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: c.surfaceContainerLow,
-    borderRadius: radius.md + 4,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.sm,
-    borderWidth: 1,
-    borderColor: hairline06,
-  },
-  weekCell: {
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-  },
-  weekDow: {
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-    textTransform: 'uppercase',
-  },
-  weekDotOuter: {
-    padding: 2,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  weekDotOuterToday: {
-    borderColor: c.primary,
-  },
-  weekDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-  },
-  dotPerfect: {
-    backgroundColor: c.secondaryContainer,
-    borderWidth: 2,
-    borderColor: c.secondary,
-  },
-  dotPartial: {
-    backgroundColor: 'rgba(6, 78, 59, 0.2)',
-    borderWidth: 2,
-    borderColor: c.primaryContainer,
-  },
-  dotMissed: {
-    backgroundColor: 'rgba(186, 26, 26, 0.25)',
-    borderWidth: 2,
-    borderColor: c.error,
-  },
-  dotEmpty: {
-    backgroundColor: c.surfaceContainerHighest,
-    borderWidth: 1,
-    borderColor: scheme === 'dark' ? 'rgba(142,207,178,0.18)' : 'rgba(0, 53, 39, 0.12)',
-  },
-  statsCard: {
-    backgroundColor: c.surfaceContainerLow,
-    borderRadius: radius.md + 8,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: hairline06,
-    gap: spacing.md,
-  },
-  statsCardTitle: { fontWeight: '800' },
-  statsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.md,
-  },
-  statCell: {
-    width: '47%',
-    minWidth: 140,
-    backgroundColor: c.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    gap: 4,
-  },
-  statLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-    opacity: 0.85,
-  },
-  statValue: {
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-});
-}
-
-type TrackerStyles = ReturnType<typeof createPrayerTrackerStyles>;
-
-function StatCell({ s, label, value }: { s: TrackerStyles; label: string; value: string }) {
-  return (
-    <View style={s.statCell}>
-      <SazdaText variant="caption" color="onSurfaceVariant" style={s.statLabel}>
-        {label}
-      </SazdaText>
-      <SazdaText variant="titleSm" color="primary" style={s.statValue}>
-        {value}
-      </SazdaText>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={s.scroll}
+      >
+        <View style={s.sky}>
+          <View style={{ width: bodyWidth }}>
+            <TrackerProgress
+              selected={selected}
+              today={today}
+              log={log}
+              width={bodyWidth}
+              fontScale={fontScale}
+            />
+            <Week
+              today={today}
+              selected={selected}
+              select={select}
+              width={bodyWidth}
+              large={bodyWidth / fontScale < 306}
+            />
+          </View>
+        </View>
+        <View style={s.join}>
+          <View style={[s.round, { backgroundColor: c.paper }]} />
+        </View>
+        <View style={[s.body, { width: bodyWidth }]}>
+          <View style={s.section}>
+            <Text
+              accessibilityRole="header"
+              style={[s.heading, { color: c.ink }]}
+            >
+              {live ? 'Today’s prayers' : dayjs(selected).format('ddd, D MMM')}
+            </Text>
+            {live ? (
+              nextLabel && (
+                <Text style={[s.next, { color: c.gold }]}>
+                  Next · {nextLabel}
+                </Text>
+              )
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Back to today"
+                onPress={() => select(today)}
+                style={s.link}
+              >
+                <Text style={[s.linkText, { color: c.accent }]}>
+                  Back to today
+                </Text>
+                <ChevronRight size={16} color={c.accent} />
+              </Pressable>
+            )}
+          </View>
+          {live && nowBeforeFajr && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Review last night’s Isha"
+              onPress={() => select(yesterday)}
+              style={s.link}
+            >
+              <Text style={[s.linkText, { color: c.accent }]}>
+                Review last night’s Isha
+              </Text>
+              <ChevronRight size={16} color={c.accent} />
+            </Pressable>
+          )}
+          {live && !todayTimings && (
+            <Text style={[s.note, { color: c.muted }]}>
+              You can still log prayers. Set your location on Home to see prayer
+              times.
+            </Text>
+          )}
+          {rows.map(({ item, time, start }) => (
+            <PrayerRow
+              key={item[0]}
+              item={item}
+              status={log?.[item[0]]}
+              active={live && hero?.currentSalahRow === item[0]}
+              time={live ? time : undefined}
+              upcoming={live && start > clockTime}
+              stack={stack}
+              onMark={mark}
+            />
+          ))}
+          <View style={s.footer}>
+            <Text style={[s.note, { color: c.muted }]}>
+              {log
+                ? 'Tap a selected mark to undo.'
+                : 'Choose Prayed or Missed to log.'}
+            </Text>
+            {!!log && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Reset day"
+                onPress={reset}
+                style={({ pressed: down }) => [s.link, down && pressed]}
+              >
+                <RotateCcw size={15} color={c.accent} />
+                <Text style={[s.linkText, { color: c.accent }]}>Reset day</Text>
+              </Pressable>
+            )}
+          </View>
+          {ready && <TrackerHistory today={today} />}
+        </View>
+      </ScrollView>
+      {calendar && (
+        <MonthCalendarModal
+          visible
+          onClose={() => setCalendar(false)}
+          minKey={earliest}
+          maxKey={today}
+          selectedKey={selected}
+          onSelectDate={select}
+        />
+      )}
     </View>
   );
 }
 
+const body = getFontConfig(fontFamilies.body, '600');
+const bold = getFontConfig(fontFamilies.body, '700');
+const title = getFontConfig(fontFamilies.headline, '800');
+const s = StyleSheet.create({
+  root: { flex: 1 },
+  scroll: { paddingBottom: 32 },
+  header: {
+    backgroundColor: ink,
+    paddingBottom: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  hit: {
+    width: 46,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    ...title,
+    color: sky.ink,
+    fontSize: 22,
+    flexShrink: 1,
+    textAlign: 'center',
+    letterSpacing: -0.4,
+  },
+  sky: { backgroundColor: ink, alignItems: 'center', paddingBottom: 17 },
+  week: { flexDirection: 'row', marginTop: 6 },
+  indicator: {
+    position: 'absolute',
+    left: 2,
+    top: 0,
+    bottom: 0,
+    borderRadius: 24,
+    backgroundColor: '#3A433D',
+    borderColor: sky.accent,
+    borderWidth: 1.3,
+  },
+  day: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 61,
+    paddingVertical: 6,
+    gap: 3,
+  },
+  weekday: { ...body, fontSize: 12 },
+  number: { ...title, fontSize: 17, fontVariant: ['tabular-nums'] },
+  disabled: { opacity: 0.35 },
+  join: { backgroundColor: ink },
+  round: { height: 14, borderTopLeftRadius: 28, borderTopRightRadius: 28 },
+  body: { alignSelf: 'center' },
+  section: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    columnGap: 8,
+  },
+  heading: { ...title, fontSize: 20, letterSpacing: -0.5 },
+  next: { ...body, fontSize: 12 },
+  row: {
+    minHeight: 70,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+    paddingVertical: 9,
+    justifyContent: 'space-between',
+  },
+  stack: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 4,
+    paddingVertical: 12,
+  },
+  identity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    flexShrink: 1,
+  },
+  icon: {
+    width: 39,
+    height: 39,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  names: { flexShrink: 1, gap: 2 },
+  name: { ...title, fontSize: 16 },
+  sub: { ...body, fontSize: 12.5, fontVariant: ['tabular-nums'] },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+  },
+  action: { minHeight: 46, justifyContent: 'center' },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    minHeight: 38,
+    borderRadius: 22,
+    paddingHorizontal: 11,
+  },
+  emptyMark: { width: 16, height: 16, borderWidth: 1.6, borderRadius: 8 },
+  actionText: { ...bold, fontSize: 13 },
+  later: { ...body, fontSize: 13, paddingHorizontal: 10 },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 68,
+    gap: 10,
+    paddingVertical: 6,
+  },
+  link: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  linkText: { ...bold, fontSize: 13 },
+  note: { ...body, flexShrink: 1, fontSize: 13, lineHeight: 20 },
+});

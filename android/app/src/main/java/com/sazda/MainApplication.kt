@@ -27,6 +27,8 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           add(SazdaCustomNotificationPackage())
           add(PrayerWidgetPackage())
+          add(QiblaCompassPackage())
+          add(SystemBarsPackage())
         },
     )
   }
@@ -38,13 +40,17 @@ class MainApplication : Application(), ReactApplication {
       this,
       object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-          if (intent.action != Intent.ACTION_TIMEZONE_CHANGED) return
           val react = reactHost.currentReactContext ?: return
-          resetTimeZone(react.runtimeExecutor ?: return)
+          if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
+            resetTimeZone(react.runtimeExecutor ?: return)
+          }
           react.emitDeviceEvent("SazdaTimeZoneChanged")
         }
       },
-      IntentFilter(Intent.ACTION_TIMEZONE_CHANGED),
+      IntentFilter(Intent.ACTION_TIMEZONE_CHANGED).apply {
+        addAction(Intent.ACTION_TIME_CHANGED)
+        addAction(Intent.ACTION_DATE_CHANGED)
+      },
       ContextCompat.RECEIVER_NOT_EXPORTED,
     )
     schedulePrayerWidgetMaintenance()

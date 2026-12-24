@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { SURAH_AYAH_COUNTS } from '../data/surahAyahCounts';
 
 const client = axios.create({
   baseURL: 'https://api.alquran.cloud/v1',
@@ -23,12 +24,29 @@ export type QuranApiAyah = {
   audio?: string;
 };
 
-/** One row for the reader: Arabic + optional translation + ayah audio URL. */
+/** One row for the reader: Arabic, available translations, and ayah audio URL. */
 export type AyahReaderRow = {
   numberInSurah: number;
   arabic: string;
+  /** Saheeh International, retained as the legacy translation field. */
   translation?: string;
+  /** Hindi translation by Suhel Farooq Khan and Saifur Rahman Nadwi. */
+  translationHindi?: string;
   audioUrl?: string | null;
+};
+
+export type QuranTranslation = 'en' | 'hi' | 'ur' | 'ur-Deva';
+
+export const QURAN_TRANSLATION_EDITIONS: Record<'en' | 'hi', string> = {
+  en: 'en.sahih',
+  hi: 'hi.hindi',
+};
+
+export const QURAN_TRANSLATION_CREDITS: Record<QuranTranslation, string> = {
+  ur: 'Kanzul Iman · Imam Ahmad Raza Khan',
+  'ur-Deva': 'Kanzul Iman · Automatic script conversion, unverified. Check the Urdu original.',
+  en: 'Saheeh International',
+  hi: 'AlQuran Cloud · Suhel Farooq Khan and Saifur Rahman Nadwi',
 };
 
 type SurahListResponse = { data: QuranApiSurah[] };
@@ -45,7 +63,6 @@ export async function fetchAllSurahs(): Promise<QuranApiSurah[]> {
   }
   return data.data;
 }
-
 export async function fetchSurahAyahs(surahNumber: number): Promise<{
   surah: QuranApiSurah;
   ayahs: QuranApiAyah[];
@@ -128,7 +145,6 @@ export async function fetchSurahReaderData(surahNumber: number): Promise<{
   enEdition?.ayahs?.forEach(a => {
     enByNum.set(a.numberInSurah, a.text?.trim() ?? '');
   });
-
   const ayahs: AyahReaderRow[] = arAyahs.map(a => ({
     numberInSurah: a.numberInSurah,
     arabic: a.text.trim(),
@@ -136,6 +152,34 @@ export async function fetchSurahReaderData(surahNumber: number): Promise<{
   }));
 
   return { surah, ayahs };
+}
+
+/** Fetch one translation edition for a surah, used to upgrade older offline files. */
+export async function fetchSurahTranslation(
+  surahNumber: number,
+  language: 'en' | 'hi',
+): Promise<Record<number, string>> {
+  const edition = QURAN_TRANSLATION_EDITIONS[language];
+  const { data } = await client.get<{ data: EditionSurah }>(
+    `/surah/${surahNumber}/${edition}`,
+  );
+  const chapter = data.data;
+  const count = SURAH_AYAH_COUNTS[surahNumber - 1];
+  if (
+    chapter?.number !== surahNumber ||
+    chapter.edition?.identifier !== edition ||
+    chapter.ayahs?.length !== count
+  ) throw new Error('Unexpected translation edition or verse count');
+  const result: Record<number, string> = {};
+  for (const row of chapter.ayahs) {
+    const n = row.numberInSurah;
+    const value = row.text?.trim();
+    if (!value || !Number.isInteger(n) || n < 1 || n > count || result[n]) {
+      throw new Error('Invalid translation verse');
+    }
+    result[n] = value;
+  }
+  return result;
 }
 
 export type AyahTafsirResult = {
@@ -153,12 +197,19 @@ export async function fetchAyahTafsir(
   const { data } = await client.get<{
     data: {
       text: string;
+      surah: { number: number };
+      numberInSurah: number;
       edition: { identifier: string; englishName?: string; name?: string };
     }[];
   }>(`/ayah/${surahNumber}:${ayahNumber}/editions/${editionId}`);
 
   const row = data.data?.[0];
-  if (!row?.text) {
+  if (
+    !row?.text?.trim() ||
+    row.edition?.identifier !== editionId ||
+    row.surah?.number !== surahNumber ||
+    row.numberInSurah !== ayahNumber
+  ) {
     throw new Error('Tafsir not available');
   }
   return {

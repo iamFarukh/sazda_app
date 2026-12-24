@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -77,9 +77,12 @@ type Props = {
  * - Sits above the tab bar within the screen layout
  * - Expands smoothly from the mini card
  */
-export const ReaderAudioPlayerSheet = memo(function AudioSheetView({
-  containerHeight,
-}: Props) {
+export const ReaderAudioPlayerSheet = memo(function Player(props: Props) {
+  const active = useQuranAudioStore(s => !!s.audioUrl);
+  return active ? <AudioSheetView {...props} /> : null;
+});
+
+function AudioSheetView({ containerHeight }: Props) {
   const reduced = useReducedMotion();
   const showTranslation = useQuranProgressStore(st => st.showTranslation);
   const error = useQuranAudioStore(s => s.error);
@@ -89,7 +92,6 @@ export const ReaderAudioPlayerSheet = memo(function AudioSheetView({
   );
   const H = Math.max(1, containerHeight);
 
-  const audioUrl = useQuranAudioStore(s => s.audioUrl);
   const surah = useQuranAudioStore(s => s.currentSurahEnglishName);
   const ayah = useQuranAudioStore(s => s.currentAyahNumber);
   const arabic = useQuranAudioStore(s => s.currentArabic);
@@ -113,13 +115,6 @@ export const ReaderAudioPlayerSheet = memo(function AudioSheetView({
           easing: Easing.bezier(...motion.soft),
         });
   };
-
-  // Reset to collapsed when audio stops.
-  useEffect(() => {
-    if (!audioUrl) {
-      expanded.value = 0;
-    }
-  }, [audioUrl, expanded]);
 
   const MINI_H = 72;
 
@@ -180,8 +175,6 @@ export const ReaderAudioPlayerSheet = memo(function AudioSheetView({
         }
       });
   }, [expanded, reduced]);
-
-  if (!audioUrl) return null;
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -384,7 +377,7 @@ export const ReaderAudioPlayerSheet = memo(function AudioSheetView({
       </Animated.View>
     </View>
   );
-});
+}
 
 const styles = StyleSheet.create({
   error: { color: '#fff', textAlign: 'center' },

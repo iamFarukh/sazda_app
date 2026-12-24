@@ -4,6 +4,7 @@ import {
   RefreshControl,
   Pressable,
   BackHandler,
+  Platform,
   useWindowDimensions,
   StyleSheet,
   Text,
@@ -20,7 +21,6 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useQuery } from '@tanstack/react-query';
 import {
   useNavigation,
   useFocusEffect,
@@ -33,8 +33,11 @@ import { HomeLocationBar } from '../../components/molecules/HomeLocationBar/Home
 import { LocationSettingsSheet } from '../../components/molecules/LocationSettingsSheet/LocationSettingsSheet';
 import { usePrayerTimesHome } from '../../hooks/usePrayerTimesHome';
 import { usePrayerWidgetSnapshot } from '../../hooks/usePrayerWidgetSnapshot';
-import type { MainTabParamList } from '../../navigation/types';
-import { fetchGregorianToHijri } from '../../services/hijriCalendarApi';
+import type {
+  HomeStackParamList,
+  MainTabParamList,
+} from '../../navigation/types';
+import { hijriLabel } from '../../utils/hijriCalendar';
 import { fontFamilies, getFontConfig } from '../../theme/typography';
 import { hapticLight } from '../../utils/appHaptics';
 import { dayjs } from '../../utils/dayjs';
@@ -48,6 +51,7 @@ import { DailyAyah } from './DailyAyah';
 import { MotionPressable } from '../../components/atoms/MotionPressable';
 import { FocusedStatusBar } from '../../components/atoms/FocusedStatusBar';
 import { usePrayerTrackerStore } from '../../store/prayerTrackerStore';
+import { useHijriStore } from '../../store/hijriStore';
 import { headerClearance } from './homeHeaderMotion';
 import { homePrayerFocus } from './homePrayerFocus';
 import { useHomeArrival } from '../../navigation/HomeArrival';
@@ -63,6 +67,7 @@ import {
 } from './homeTheme';
 import { useThemePalette } from '../../theme/useThemePalette';
 import { solarLight } from '../../utils/prayerHeroAmbient';
+import { nightPaper } from '../../theme/skyNightStore';
 
 const Header = memo(function HeaderView({
   city,
@@ -80,16 +85,12 @@ const Header = memo(function HeaderView({
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   const narrow = width < 378 || fontScale > 1.18;
-  const tabs = useNavigation().getParent<NavigationProp<MainTabParamList>>();
-  const { data: hijri } = useQuery({
-    queryKey: ['homeGToH', date],
-    queryFn: () => fetchGregorianToHijri(date),
-    staleTime: 3600000,
-  });
+  const nav = useNavigation<NavigationProp<HomeStackParamList>>();
+  const tabs = nav.getParent<NavigationProp<MainTabParamList>>();
+  const offset = useHijriStore(s => s.offset);
+  const lunar = useMemo(() => hijriLabel(date, offset), [date, offset]);
   const [d, m, y] = date.split('-').map(Number);
   const gregorian = dayjs(new Date(y, m - 1, d)).format('ddd, D MMM');
-  const lunar =
-    hijri && `${hijri.hijriDay} ${hijri.hijriMonthEn} ${hijri.hijriYear}`;
   return (
     <View
       style={[
@@ -106,12 +107,7 @@ const Header = memo(function HeaderView({
         accessibilityLabel={`Hijri calendar, ${gregorian}${
           lunar ? ', ' + lunar : ''
         }`}
-        onPress={() =>
-          tabs?.navigate('ToolsTab', {
-            screen: 'HijriCalendar',
-            initial: false,
-          })
-        }
+        onPress={() => nav.navigate('HijriCalendar')}
         style={s.calendar}
       >
         <View style={s.dateLine}>
@@ -153,7 +149,7 @@ const Header = memo(function HeaderView({
 });
 
 export function HomeScreen() {
-  const { scheme } = useThemePalette();
+  const { scheme, auto, solar } = useThemePalette();
   const bottom = useBottomTabBarHeight();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
@@ -286,10 +282,13 @@ export function HomeScreen() {
   );
   const ink = light?.ink ?? sanctuary.ink;
   const secondary = light?.secondary ?? sanctuary.accent;
-  const night = (light?.night ?? 0) >= 0.67;
+  const night = auto && preview && light ? light.night >= nightPaper : null;
   const c = useMemo(
-    () => homePaper(scheme === 'dark', light?.night ?? 0),
-    [scheme, light?.night],
+    () =>
+      night === null
+        ? solar?.home ?? homePaper(scheme === 'dark', 0)
+        : homePaper(false, light?.night ?? 0),
+    [scheme, solar, night, light?.night],
   );
   useFocusEffect(
     useCallback(() => {
@@ -299,7 +298,7 @@ export function HomeScreen() {
     }, [night, quiet]),
   );
   useEffect(
-    () => () => useHomeDock.setState({ quiet: false, night: false }),
+    () => () => useHomeDock.setState({ quiet: false, night: null }),
     [],
   );
   const dateKey = todayDateKey.split('-').reverse().join('-');
@@ -392,7 +391,7 @@ export function HomeScreen() {
               style={[
                 s.body,
                 sheet,
-                !reduced && tint,
+                !reduced && (!solar || solar.fadePaper) && tint,
                 { backgroundColor: c.paper },
               ]}
             >
@@ -546,6 +545,8 @@ const s = StyleSheet.create({
     fontSize: 18,
     color: sanctuary.ink,
     letterSpacing: -0.3,
+    includeFontPadding: false,
+    paddingVertical: Platform.OS === 'android' ? 1.3 : 0,
   },
   lunar: {
     ...getFontConfig(fontFamilies.body, '500'),

@@ -1,4 +1,4 @@
-import type { AyahReaderRow } from '../quranApi';
+import type { AyahReaderRow, QuranTranslation } from '../quranApi';
 import { loadSurahReaderDataOfflineFirst } from '../offlineQuran/reader';
 import { iterateAyahsOnPage, type AyahRef } from './mushafPageMap';
 
@@ -6,6 +6,7 @@ export type MushafAyahLine = {
   ref: AyahRef;
   arabic: string;
   translation?: string;
+  translationHindi?: string;
 };
 
 export type MushafPagePayload = {
@@ -17,15 +18,19 @@ export type MushafPagePayload = {
   ayahs: MushafAyahLine[];
 };
 
-const pagePayloadCache = new Map<number, Promise<MushafPagePayload>>();
+const pagePayloadCache = new Map<string, Promise<MushafPagePayload>>();
 const MAX_CACHE = 8;
 
 export function clearMushafPagePayloadCache(): void {
   pagePayloadCache.clear();
 }
 
-export async function loadMushafPagePayload(page: number): Promise<MushafPagePayload> {
-  const hit = pagePayloadCache.get(page);
+export async function loadMushafPagePayload(
+  page: number,
+  translationLanguage: QuranTranslation = 'en',
+): Promise<MushafPagePayload> {
+  const cacheKey = `${page}:${translationLanguage}`;
+  const hit = pagePayloadCache.get(cacheKey);
   if (hit) return hit;
 
   const promise = (async () => {
@@ -42,7 +47,7 @@ export async function loadMushafPagePayload(page: number): Promise<MushafPagePay
 
     await Promise.all(
       uniqueSurahs.map(async sn => {
-        const data = await loadSurahReaderDataOfflineFirst(sn);
+        const data = await loadSurahReaderDataOfflineFirst(sn, translationLanguage);
         const m = new Map<number, AyahReaderRow>();
         data.ayahs.forEach(row => m.set(row.numberInSurah, row));
         bySurah.set(sn, m);
@@ -66,6 +71,7 @@ export async function loadMushafPagePayload(page: number): Promise<MushafPagePay
         ref,
         arabic: row.arabic,
         translation: row.translation,
+        translationHindi: row.translationHindi,
       });
     }
 
@@ -79,20 +85,24 @@ export async function loadMushafPagePayload(page: number): Promise<MushafPagePay
     };
   })();
 
-  pagePayloadCache.set(page, promise);
+  pagePayloadCache.set(cacheKey, promise);
   void promise.catch(() => {
-    if (pagePayloadCache.get(page) === promise) pagePayloadCache.delete(page);
+    if (pagePayloadCache.get(cacheKey) === promise) pagePayloadCache.delete(cacheKey);
   });
   while (pagePayloadCache.size > MAX_CACHE) {
-    const first = pagePayloadCache.keys().next().value as number;
+    const first = pagePayloadCache.keys().next().value as string;
     pagePayloadCache.delete(first);
   }
 
   return promise;
 }
 
-export function prefetchMushafPages(pages: number[]): void {
+export function prefetchMushafPages(
+  pages: number[],
+  translationLanguage: QuranTranslation = 'en',
+): void {
   for (const n of pages) {
-    if (n >= 1 && n <= 604) void loadMushafPagePayload(n).catch(() => {});
+    if (n >= 1 && n <= 604)
+      void loadMushafPagePayload(n, translationLanguage).catch(() => {});
   }
 }

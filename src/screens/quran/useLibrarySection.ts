@@ -17,6 +17,7 @@ export function useLibrarySection(
   headerEnd: SharedValue<number>,
   scrollTo: (y: number, animated: boolean) => void,
   reduced: boolean,
+  onSelect?: (next: Section) => void,
 ) {
   const [active, setActive] = useState<Section>('Surahs');
   const [displayed, setDisplayed] = useState<Section>('Surahs');
@@ -56,6 +57,7 @@ export function useLibrarySection(
       requested.current = next;
       const id = ++sequence.current;
       hapticLight();
+      onSelect?.(next);
       setActive(next);
       if (next === displayed) {
         // Reverse an unfinished change, including a pending React commit.
@@ -79,8 +81,33 @@ export function useLibrarySection(
         },
       );
     },
-    [displayed, scrollTo, reduced, cover, swap, offset, headerEnd, uncover],
+    [
+      displayed,
+      scrollTo,
+      reduced,
+      cover,
+      swap,
+      offset,
+      headerEnd,
+      uncover,
+      onSelect,
+    ],
   );
 
-  return { active, displayed, select, cover };
+  // A finished swipe has already shown the next rows, so switch without the
+  // dissolve.
+  const jump = useCallback(
+    (next: Section) => {
+      if (requested.current === next) return;
+      requested.current = next;
+      sequence.current += 1;
+      cover.value = 0;
+      if (offset.value > headerEnd.value) scrollTo(headerEnd.value, false);
+      setActive(next);
+      setDisplayed(next);
+    },
+    [cover, offset, headerEnd, scrollTo],
+  );
+
+  return { active, displayed, select, cover, jump };
 }

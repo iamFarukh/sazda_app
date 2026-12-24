@@ -36,6 +36,7 @@
 		F4D814092F782CFB0001A734 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = F4D814082F782CFB0001A734 /* GoogleService-Info.plist */; };
 		F5D8140B2F782CFB0001A735 /* PrayerWidgetModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D8140A2F782CFB0001A735 /* PrayerWidgetModule.swift */; };
 		F5D8140D2F782CFB0001A735 /* PrayerWidgetModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F5D8140C2F782CFB0001A735 /* PrayerWidgetModule.m */; };
+		D15ECB0D2F782CFB0001A735 /* QiblaCompass.m in Sources */ = {isa = PBXBuildFile; fileRef = D15ECB0C2F782CFB0001A735 /* QiblaCompass.m */; };
 		F60000012F782CFB00002E01 /* PrayerTimeWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F60000042F782CFB00002E04 /* PrayerTimeWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F60000022F782CFB00002E02 /* PrayerTimeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000062F782CFB00002E06 /* PrayerTimeWidget.swift */; };
 		F60000032F782CFB00002E03 /* PrayerTimeWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60000072F782CFB00002E07 /* PrayerTimeWidgetBundle.swift */; };
@@ -105,6 +106,7 @@
 		F4D814082F782CFB0001A734 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		F5D8140A2F782CFB0001A735 /* PrayerWidgetModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrayerWidgetModule.swift; path = Sazda/PrayerWidgetModule.swift; sourceTree = "<group>"; };
 		F5D8140C2F782CFB0001A735 /* PrayerWidgetModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PrayerWidgetModule.m; path = Sazda/PrayerWidgetModule.m; sourceTree = "<group>"; };
+		D15ECB0C2F782CFB0001A735 /* QiblaCompass.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QiblaCompass.m; path = Sazda/QiblaCompass.m; sourceTree = "<group>"; };
 		F60000042F782CFB00002E04 /* PrayerTimeWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PrayerTimeWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F60000052F782CFB00002E05 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F60000062F782CFB00002E06 /* PrayerTimeWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrayerTimeWidget.swift; sourceTree = "<group>"; };
@@ -142,6 +144,7 @@
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				F5D8140A2F782CFB0001A735 /* PrayerWidgetModule.swift */,
 				F5D8140C2F782CFB0001A735 /* PrayerWidgetModule.m */,
+				D15ECB0C2F782CFB0001A735 /* QiblaCompass.m */,
 				F60000092F782CFB00002E09 /* Sazda.entitlements */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				F4D814082F782CFB0001A734 /* GoogleService-Info.plist */,
@@ -497,6 +500,7 @@
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				F5D8140B2F782CFB0001A735 /* PrayerWidgetModule.swift in Sources */,
 				F5D8140D2F782CFB0001A735 /* PrayerWidgetModule.m in Sources */,
+				D15ECB0D2F782CFB0001A735 /* QiblaCompass.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

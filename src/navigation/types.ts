@@ -8,10 +8,11 @@ export type AuthStackParamList = {
 
 export type HomeStackParamList = {
   HomeMain: undefined;
+  HijriCalendar: undefined;
 };
 
 export type QuranStackParamList = {
-  QuranHome: undefined;
+  QuranHome: { openBookmarks?: boolean } | undefined;
   SurahList:
     | {
         initialTab?: 'surah' | 'juz' | 'bookmarks';
@@ -27,13 +28,12 @@ export type QuranStackParamList = {
 
 export type ToolsStackParamList = {
   ToolsMain: undefined;
-  Qibla: undefined;
-  QiblaAR: undefined;
   Tasbeeh: undefined;
   /** Zakat hub — cycles, progress, links to calculator & payments. */
   ZakatHome: undefined;
-  ZakatCalculator: undefined;
-  ZakatAddPayment: { cycleId?: string } | undefined;
+  ZakatCalculator: { cycleId?: string } | undefined;
+  ZakatCycleEdit: { cycleId?: string } | undefined;
+  ZakatAddPayment: { cycleId?: string; paymentId?: string } | undefined;
   ZakatPaymentHistory: { cycleId?: string } | undefined;
   ZakatInsights: { cycleId?: string } | undefined;
   ZakatCycleManage: undefined;
@@ -49,7 +49,6 @@ export type QiblaStackParamList = {
 
 export type ProfileStackParamList = {
   ProfileMain: undefined;
-  ProfileSettings: undefined;
   /** Streak, Quran, Ramadan — system default sound only (never Adhan). */
   NotificationPreferences: undefined;
   AdhanSettings: undefined;

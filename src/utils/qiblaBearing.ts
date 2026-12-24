@@ -49,10 +49,12 @@ export function formatDistanceKm(km: number): string {
 
 /** Signed shortest turn, including across north. */
 export function headingDelta(target: number, current: number): number {
-  return ((target - current + 540) % 360) - 180;
+  return (((target - current + 180) % 360 + 360) % 360) - 180;
 }
 
-/** Release two degrees beyond the entry threshold to tolerate sensor jitter. */
-export function isQiblaAligned(delta: number | null, wasAligned: boolean, threshold = 2.5) {
-  return delta != null && Math.abs(delta) <= threshold + (wasAligned ? 2 : 0);
+// Enter within five degrees. A small release margin prevents a repeated
+// confirmation buzz when a stationary phone fluctuates on the boundary.
+export const QIBLA_TOLERANCE = 5;
+export function isQiblaAligned(delta: number | null, wasAligned: boolean) {
+  return delta != null && Math.abs(delta) <= QIBLA_TOLERANCE + (wasAligned ? 1.5 : 0);
 }

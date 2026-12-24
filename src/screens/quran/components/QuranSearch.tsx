@@ -56,6 +56,9 @@ export const QuranSearch = memo(function QuranSearchView({
   const reduced = useReducedMotion();
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const pillWidth = Math.round(58 + 50 * Math.min(1.3, fontScale));
+  // Before the first search only the launcher needs to exist. Keep the
+  // field and results mounted through subsequent close/reopen transitions.
+  const [opened, setOpened] = useState(active);
   const [query, setQuery] = useState('');
 
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -204,6 +207,7 @@ export const QuranSearch = memo(function QuranSearchView({
               accessibilityLabel="Search the Quran"
               onPress={() => {
                 wanted.current = true;
+                setOpened(true);
                 setActive(true);
               }}
               style={s.trigger}
@@ -213,123 +217,129 @@ export const QuranSearch = memo(function QuranSearchView({
               </Text>
             </Pressable>
           </Animated.View>
-          <View
-            style={s.inline}
-            pointerEvents={active ? 'auto' : 'none'}
-            accessibilityElementsHidden={!active}
-            importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
-          >
-            <Animated.View style={[s.field, editor]}>
-              <TextInput
-                ref={input}
-                value={query}
-                onChangeText={update}
-                onSubmitEditing={submit}
-                editable={active}
-                style={s.input}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardAppearance="dark"
-                placeholderTextColor={ink.muted}
-                selectionColor={ink.accent}
-                accessibilityLabel="Search by surah, para (juz) or ayah"
-                placeholder="Surah, Para or 2:255"
-                returnKeyType="search"
-              />
-              {!!query && (
-                <MotionPressable
-                  accessibilityLabel="Clear search"
-                  style={s.hit}
-                  onPress={() => {
-                    update('');
-                    focusInput();
-                  }}
-                >
-                  <CircleX color={ink.muted} size={18} />
-                </MotionPressable>
-              )}
-            </Animated.View>
-            <Animated.View style={cancel}>
-              <MotionPressable
-                accessibilityLabel="Close search"
-                style={s.hit}
-                onPress={close}
-              >
-                <X color={ink.ink} size={22} />
-              </MotionPressable>
-            </Animated.View>
-          </View>
-        </View>
-      </View>
-      <Animated.View
-        accessibilityElementsHidden={!active}
-        importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
-        pointerEvents={active ? 'auto' : 'none'}
-        style={[
-          s.panel,
-          { top: headerHeight, backgroundColor: c.paper },
-          panel,
-        ]}
-      >
-        <Animated.View style={[s.flex, resultStyle]}>
-          <KeyboardAvoidingView
-            style={s.flex}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          >
-            <FlatList
-              ref={resultsRef}
-              data={results}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              automaticallyAdjustKeyboardInsets={false}
-              contentContainerStyle={s.results}
-              ListHeaderComponent={
-                <View style={s.row}>
-                  <Text
-                    accessibilityRole="header"
-                    accessibilityLiveRegion="polite"
-                    style={[s.title, { color: c.ink }]}
-                  >
-                    {typing
-                      ? `${results.length} ${
-                          results.length === 1 ? 'result' : 'results'
-                        }`
-                      : 'Popular surahs'}
-                  </Text>
-                  {!typing && (
-                    <MotionPressable onPress={openIndex} style={s.link}>
-                      <Text style={[s.label, { color: c.accent }]}>
-                        Full index
-                      </Text>
-                      <ChevronRight color={c.accent} size={16} />
-                    </MotionPressable>
-                  )}
-                </View>
+          {(opened || active) && (
+            <View
+              style={s.inline}
+              pointerEvents={active ? 'auto' : 'none'}
+              accessibilityElementsHidden={!active}
+              importantForAccessibility={
+                active ? 'auto' : 'no-hide-descendants'
               }
-              ListEmptyComponent={
-                <View style={s.empty}>
-                  <Text style={[s.hint, { color: c.muted }]}>
-                    Try a surah name or number, Para 1–30, or an ayah like
-                    2:255.
-                  </Text>
+            >
+              <Animated.View style={[s.field, editor]}>
+                <TextInput
+                  ref={input}
+                  value={query}
+                  onChangeText={update}
+                  onSubmitEditing={submit}
+                  editable={active}
+                  style={s.input}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardAppearance="dark"
+                  placeholderTextColor={ink.muted}
+                  selectionColor={ink.accent}
+                  accessibilityLabel="Search by surah, para (juz) or ayah"
+                  placeholder="Surah, Para or 2:255"
+                  returnKeyType="search"
+                />
+                {!!query && (
                   <MotionPressable
+                    accessibilityLabel="Clear search"
+                    style={s.hit}
                     onPress={() => {
                       update('');
-                      input.current?.focus();
+                      focusInput();
                     }}
-                    style={s.link}
                   >
-                    <Text style={[s.label, { color: c.accent }]}>
-                      Clear search
-                    </Text>
+                    <CircleX color={ink.muted} size={18} />
                   </MotionPressable>
-                </View>
-              }
-              renderItem={renderResult}
-            />
-          </KeyboardAvoidingView>
+                )}
+              </Animated.View>
+              <Animated.View style={cancel}>
+                <MotionPressable
+                  accessibilityLabel="Close search"
+                  style={s.hit}
+                  onPress={close}
+                >
+                  <X color={ink.ink} size={22} />
+                </MotionPressable>
+              </Animated.View>
+            </View>
+          )}
+        </View>
+      </View>
+      {(opened || active) && (
+        <Animated.View
+          accessibilityElementsHidden={!active}
+          importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+          pointerEvents={active ? 'auto' : 'none'}
+          style={[
+            s.panel,
+            { top: headerHeight, backgroundColor: c.paper },
+            panel,
+          ]}
+        >
+          <Animated.View style={[s.flex, resultStyle]}>
+            <KeyboardAvoidingView
+              style={s.flex}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
+              <FlatList
+                ref={resultsRef}
+                data={results}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                automaticallyAdjustKeyboardInsets={false}
+                contentContainerStyle={s.results}
+                ListHeaderComponent={
+                  <View style={s.row}>
+                    <Text
+                      accessibilityRole="header"
+                      accessibilityLiveRegion="polite"
+                      style={[s.title, { color: c.ink }]}
+                    >
+                      {typing
+                        ? `${results.length} ${
+                            results.length === 1 ? 'result' : 'results'
+                          }`
+                        : 'Popular surahs'}
+                    </Text>
+                    {!typing && (
+                      <MotionPressable onPress={openIndex} style={s.link}>
+                        <Text style={[s.label, { color: c.accent }]}>
+                          Full index
+                        </Text>
+                        <ChevronRight color={c.accent} size={16} />
+                      </MotionPressable>
+                    )}
+                  </View>
+                }
+                ListEmptyComponent={
+                  <View style={s.empty}>
+                    <Text style={[s.hint, { color: c.muted }]}>
+                      Try a surah name or number, Para 1 to 30, or an ayah like
+                      2:255.
+                    </Text>
+                    <MotionPressable
+                      onPress={() => {
+                        update('');
+                        input.current?.focus();
+                      }}
+                      style={s.link}
+                    >
+                      <Text style={[s.label, { color: c.accent }]}>
+                        Clear search
+                      </Text>
+                    </MotionPressable>
+                  </View>
+                }
+                renderItem={renderResult}
+              />
+            </KeyboardAvoidingView>
+          </Animated.View>
         </Animated.View>
-      </Animated.View>
+      )}
     </View>
   );
 });
@@ -359,6 +369,7 @@ const s = StyleSheet.create({
   searchText: {
     ...getFontConfig(fontFamilies.body, '600'),
     fontSize: 14,
+    includeFontPadding: false,
     color: ink.ink,
   },
   inline: { flexDirection: 'row', alignItems: 'center', height: 46 },

@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { TrueSheet } from '@lodev09/react-native-true-sheet';
-import dayjs from 'dayjs';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react-native';
-import { SazdaText } from '../../atoms/SazdaText/SazdaText';
 import { useTrueSheetOpenSync } from '../../../hooks/useTrueSheetOpenSync';
-import { radius } from '../../../theme/radius';
-import { spacing } from '../../../theme/spacing';
-import { useThemePalette } from '../../../theme/useThemePalette';
+import { useHomeTheme } from '../../../screens/home/homeTheme';
+import { fontFamilies, getFontConfig } from '../../../theme/typography';
+import { usePrayerTrackerStore } from '../../../store/prayerTrackerStore';
+import { dayjs } from '../../../utils/dayjs';
+import { countTodayProgress } from '../../../utils/prayerTrackerStats';
 
 type Props = {
+  dateTitle?: string;
   visible: boolean;
   onClose: () => void;
   selectedKey: string;
@@ -17,12 +18,10 @@ type Props = {
   minKey: string;
   onSelectDate: (key: string) => void;
 };
-
-const WEEK = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-
-const SHEET_NAME = 'prayer-month-calendar';
-
+const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const fade = { opacity: 0.45 };
 export function MonthCalendarModal({
+  dateTitle,
   visible,
   onClose,
   selectedKey,
@@ -30,219 +29,228 @@ export function MonthCalendarModal({
   minKey,
   onSelectDate,
 }: Props) {
-  const { colors: c } = useThemePalette();
-  const sheetRef = useRef<TrueSheet>(null);
-  const onSheetDidDismiss = useTrueSheetOpenSync(sheetRef, visible, onClose);
-
-  const styles = useMemo(
+  const c = useHomeTheme();
+  const ref = useRef<TrueSheet>(null);
+  const dismiss = useTrueSheetOpenSync(ref, visible, onClose);
+  const logs = usePrayerTrackerStore(st => (dateTitle ? null : st.byDay));
+  const today = dateTitle ? dayjs().format('YYYY-MM-DD') : maxKey;
+  const [month, setMonth] = useState(() => dayjs(selectedKey).startOf('month'));
+  const canPrev = month.isAfter(dayjs(minKey), 'month');
+  const canNext = month.isBefore(dayjs(maxKey), 'month');
+  const cells = useMemo(
     () =>
-      StyleSheet.create({
-        sheet: {
-          paddingHorizontal: spacing.lg,
-          paddingTop: spacing.md,
-          paddingBottom: spacing.x3xl,
-        },
-        sheetHandle: {
-          alignSelf: 'center',
-          width: 44,
-          height: 5,
-          borderRadius: 3,
-          marginBottom: spacing.md,
-        },
-        sheetHeader: {
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: spacing.md,
-        },
-        closeHit: { padding: spacing.sm },
-        monthNav: {
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: spacing.md,
-        },
-        monthArrow: { padding: spacing.sm },
-        arrowDisabled: { opacity: 0.4 },
-        monthTitle: { fontWeight: '800' },
-        weekRow: {
-          flexDirection: 'row',
-          marginBottom: spacing.sm,
-        },
-        weekHead: {
-          flex: 1,
-          textAlign: 'center',
-          fontWeight: '700',
-          fontSize: 10,
-        },
-        row: {
-          flexDirection: 'row',
-        },
-        cell: {
-          flex: 1,
-          aspectRatio: 1,
-          alignItems: 'center',
-          justifyContent: 'center',
-          maxHeight: 48,
-        },
-        cellBtn: {
-          borderRadius: radius.full,
-          width: 40,
-          height: 40,
-        },
-        cellSelected: {
-          backgroundColor: c.secondaryContainer,
-        },
-        cellDisabled: {},
-        cellNum: { fontWeight: '700', lineHeight: 40, textAlign: 'center' },
-        cellNumDisabled: { opacity: 0.35 },
-        pressed: { opacity: 0.85 },
+      Array.from({ length: 42 }, (_, index) => {
+        const date = month.add(index - month.day(), 'day');
+        return date.month() === month.month()
+          ? {
+              key: date.format('YYYY-MM-DD'),
+              day: date.date(),
+              label: date.format('dddd, D MMMM YYYY'),
+            }
+          : null;
       }),
-    [c.secondaryContainer],
+    [month],
   );
-
-  const initialMonth = dayjs(selectedKey).format('YYYY-MM');
-  const [viewMonth, setViewMonth] = useState(initialMonth);
-
-  useEffect(() => {
-    if (visible) {
-      setViewMonth(dayjs(selectedKey).format('YYYY-MM'));
-    }
-  }, [visible, selectedKey]);
-
-  const viewStart = useMemo(() => dayjs(`${viewMonth}-01`), [viewMonth]);
-  const minMonthStart = useMemo(() => dayjs(minKey).startOf('month'), [minKey]);
-  const maxMonthStart = useMemo(() => dayjs(maxKey).startOf('month'), [maxKey]);
-
-  const canPrev = viewStart.isAfter(minMonthStart, 'month');
-  const canNext = viewStart.isBefore(maxMonthStart, 'month');
-
-  const rows = useMemo(() => {
-    const y = viewStart.year();
-    const m = viewStart.month() + 1;
-    const start = dayjs(`${y}-${String(m).padStart(2, '0')}-01`);
-    const daysInMonth = start.daysInMonth();
-    const startWeekday = start.day();
-    const cells: ({ key: string } | null)[] = [];
-    for (let i = 0; i < startWeekday; i++) cells.push(null);
-    for (let d = 1; d <= daysInMonth; d++) {
-      const key = dayjs(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`).format(
-        'YYYY-MM-DD',
-      );
-      cells.push({ key });
-    }
-    while (cells.length % 7 !== 0) cells.push(null);
-    const out: ({ key: string } | null)[][] = [];
-    for (let i = 0; i < cells.length; i += 7) {
-      out.push(cells.slice(i, i + 7));
-    }
-    return out;
-  }, [viewStart]);
-
-  const prevMonth = () => {
-    if (!canPrev) return;
-    setViewMonth(viewStart.subtract(1, 'month').format('YYYY-MM'));
-  };
-  const nextMonth = () => {
-    if (!canNext) return;
-    setViewMonth(viewStart.add(1, 'month').format('YYYY-MM'));
-  };
-
+  function choose(key: string) {
+    onSelectDate(key);
+    ref.current?.dismiss();
+  }
   return (
     <TrueSheet
-      ref={sheetRef}
-      name={SHEET_NAME}
+      ref={ref}
+      name={dateTitle ? 'record-date' : 'prayer-month-calendar'}
       detents={['auto']}
-      cornerRadius={radius.md + 14}
-      backgroundColor={c.surface}
-      dimmed
+      cornerRadius={28}
+      backgroundColor={c.paper}
       grabber={false}
-      draggable
-      dismissible
-      onDidDismiss={onSheetDidDismiss}>
-      <View style={styles.sheet}>
-        <View style={[styles.sheetHandle, { backgroundColor: c.surfaceContainerHighest }]} />
-        <View style={styles.sheetHeader}>
-          <SazdaText variant="headlineMedium" color="primary">
-            Pick a day
-          </SazdaText>
+      onDidDismiss={dismiss}
+    >
+      <View style={s.sheet}>
+        <View style={[s.handle, { backgroundColor: c.line }]} />
+        <View style={s.nav}>
+          <Text
+            accessibilityRole="header"
+            style={[s.heading, { color: c.ink }]}
+          >
+            {dateTitle ?? 'Prayer history'}
+          </Text>
           <Pressable
-            onPress={() => void sheetRef.current?.dismiss()}
-            style={styles.closeHit}
-            accessibilityLabel="Close calendar">
-            <X size={24} color={c.primary} strokeWidth={2} />
+            accessibilityRole="button"
+            accessibilityLabel="Close calendar"
+            onPress={() => ref.current?.dismiss()}
+            style={[s.hit, { backgroundColor: c.soft }]}
+          >
+            <X size={21} color={c.ink} />
           </Pressable>
         </View>
-
-        <View style={styles.monthNav}>
+        <View style={s.nav}>
           <Pressable
-            onPress={prevMonth}
+            accessibilityRole="button"
+            accessibilityLabel="Previous month"
             disabled={!canPrev}
-            style={[styles.monthArrow, !canPrev && styles.arrowDisabled]}
-            accessibilityLabel="Previous month">
-            <ChevronLeft size={26} color={canPrev ? c.primary : c.outlineVariant} />
+            onPress={() => setMonth(m => m.subtract(1, 'month'))}
+            style={[s.hit, !canPrev && fade]}
+          >
+            <ChevronLeft size={23} color={c.accent} />
           </Pressable>
-          <SazdaText variant="titleSm" color="primary" style={styles.monthTitle}>
-            {viewStart.format('MMMM YYYY')}
-          </SazdaText>
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[s.month, { color: c.ink }]}
+          >
+            {month.format('MMMM YYYY')}
+          </Text>
           <Pressable
-            onPress={nextMonth}
+            accessibilityRole="button"
+            accessibilityLabel="Next month"
             disabled={!canNext}
-            style={[styles.monthArrow, !canNext && styles.arrowDisabled]}
-            accessibilityLabel="Next month">
-            <ChevronRight size={26} color={canNext ? c.primary : c.outlineVariant} />
+            onPress={() => setMonth(m => m.add(1, 'month'))}
+            style={[s.hit, !canNext && fade]}
+          >
+            <ChevronRight size={23} color={c.accent} />
           </Pressable>
         </View>
-
-        <View style={styles.weekRow}>
-          {WEEK.map((d, i) => (
-            <SazdaText key={`${d}-${i}`} variant="caption" color="onSurfaceVariant" style={styles.weekHead}>
-              {d}
-            </SazdaText>
+        <View style={s.week}>
+          {weekdays.map(day => (
+            <Text
+              key={day}
+              maxFontSizeMultiplier={1.3}
+              style={[s.day, { color: c.muted }]}
+            >
+              {day}
+            </Text>
           ))}
         </View>
-
-        {rows.map((row, ri) => (
-          <View key={ri} style={styles.row}>
-            {row.map((cell, ci) => {
-              if (!cell) {
-                return <View key={`e-${ri}-${ci}`} style={styles.cell} />;
-              }
-              const disabled = cell.key > maxKey || cell.key < minKey;
-              const isSel = cell.key === selectedKey;
-              return (
-                <Pressable
-                  key={cell.key}
-                  disabled={disabled}
-                  onPress={() => {
-                    onSelectDate(cell.key);
-                    void sheetRef.current?.dismiss();
-                  }}
-                  style={({ pressed }) => [
-                    styles.cell,
-                    styles.cellBtn,
-                    isSel && styles.cellSelected,
-                    disabled && styles.cellDisabled,
-                    pressed && !disabled && styles.pressed,
-                  ]}>
-                  <SazdaText
-                    variant="bodyMedium"
-                    color={
-                      disabled
-                        ? 'onSurfaceVariant'
-                        : isSel
-                          ? 'onSecondaryContainer'
-                          : 'primary'
-                    }
-                    style={[styles.cellNum, disabled && styles.cellNumDisabled]}>
-                    {dayjs(cell.key).date()}
-                  </SazdaText>
-                </Pressable>
-              );
-            })}
-          </View>
-        ))}
+        <View style={s.grid}>
+          {cells.map((cell, i) => {
+            if (!cell) return <View key={i} style={s.cell} />;
+            const { key, day, label } = cell;
+            const disabled = key < minKey || key > maxKey;
+            const selected = selectedKey === key;
+            const { prayed, missed } = countTodayProgress(logs?.[key]);
+            return (
+              <Pressable
+                key={key}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  dateTitle
+                    ? label
+                    : label + ', ' + prayed + ' prayed, ' + missed + ' missed'
+                }
+                accessibilityState={{ disabled, selected }}
+                onPress={() => choose(key)}
+                style={({ pressed }) => [s.cell, (disabled || pressed) && fade]}
+              >
+                <View
+                  style={[
+                    s.disk,
+                    selected && { backgroundColor: c.accent },
+                    !selected && key === today && { backgroundColor: c.soft },
+                  ]}
+                >
+                  <Text
+                    maxFontSizeMultiplier={1.4}
+                    style={[s.date, { color: selected ? c.paper : c.ink }]}
+                  >
+                    {day}
+                  </Text>
+                  {prayed + missed > 0 && (
+                    <View
+                      style={[
+                        s.dot,
+                        {
+                          backgroundColor: selected
+                            ? c.paper
+                            : prayed === 5
+                            ? c.accent
+                            : c.gold,
+                        },
+                      ]}
+                    />
+                  )}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={[s.nav, s.bottom, { borderColor: c.line }]}>
+          {!dateTitle && (
+            <>
+              <View style={s.legend}>
+                <View style={[s.key, { backgroundColor: c.accent }]} />
+                <Text style={[s.note, { color: c.muted }]}>All five</Text>
+              </View>
+              <View style={s.legend}>
+                <View style={[s.key, { backgroundColor: c.gold }]} />
+                <Text style={[s.note, { color: c.muted }]}>Other logs</Text>
+              </View>
+            </>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Go to today"
+            onPress={() => choose(today)}
+            style={[s.today, { backgroundColor: c.soft }]}
+          >
+            <Text style={[s.date, { color: c.accent }]}>Today</Text>
+          </Pressable>
+        </View>
       </View>
     </TrueSheet>
   );
 }
+const strong = getFontConfig(fontFamilies.headline, '800');
+const body = getFontConfig(fontFamilies.body, '600');
+const s = StyleSheet.create({
+  sheet: { paddingHorizontal: 16, paddingBottom: 20, paddingTop: 10, gap: 10 },
+  handle: { alignSelf: 'center', height: 5, width: 38, borderRadius: 5 },
+  nav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  heading: { ...strong, fontSize: 22, flexShrink: 1 },
+  hit: {
+    height: 44,
+    width: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  month: { ...strong, fontSize: 18, flexShrink: 1, textAlign: 'center' },
+  week: { flexDirection: 'row' },
+  day: { ...body, fontSize: 12, flex: 1, textAlign: 'center' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  cell: {
+    width: '14.2857%',
+    height: 46,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  disk: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  date: { ...strong, fontSize: 15 },
+  dot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    position: 'absolute',
+    bottom: 4,
+  },
+  bottom: { borderTopWidth: 1, paddingTop: 10, flexWrap: 'wrap' },
+  legend: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  key: { width: 7, height: 7, borderRadius: 4 },
+  note: { ...body, fontSize: 13 },
+  today: {
+    minHeight: 44,
+    borderRadius: 22,
+    paddingHorizontal: 17,
+    justifyContent: 'center',
+  },
+});

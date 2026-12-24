@@ -1,213 +1,276 @@
-import { useMemo, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useHeaderHeight } from '@react-navigation/elements';
-import { TextInput } from '../../components/atoms/TextInput/TextInput';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
-import {
-  formatInrPaise,
-  parseRupeesInput,
-  rupeesToPaise,
-  ZAKAT_RATE,
-} from '../../features/zakat';
+import { useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import { useRoute, type RouteProp } from '@react-navigation/native';
+import { Calculator } from 'lucide-react-native';
 import type { ToolsStackParamList } from '../../navigation/types';
-import { useZakatStore } from '../../store/zakatStore';
-import { radius } from '../../theme/radius';
-import { spacing } from '../../theme/spacing';
-import type { AppPalette } from '../../theme/useThemePalette';
-import type { ResolvedScheme } from '../../theme/useThemePalette';
-import { useThemePalette } from '../../theme/useThemePalette';
 import { AppAlert } from '../../components/organisms/AppAlert/AppAlert';
+import {
+  estimateZakat,
+  suggestCycleName,
+  parsePaise,
+  paiseInput,
+  formatInrPaise,
+  localDate,
+} from '../../features/zakat';
+import { useZakatStore } from '../../store/zakatStore';
+import {
+  Page,
+  Label,
+  Heading,
+  Choice,
+  Field,
+  Button,
+  Money,
+  z,
+  useNav,
+  useHomeTheme,
+  Missing,
+} from './zakat/ZakatUI';
 
-type Nav = NativeStackNavigationProp<ToolsStackParamList, 'ZakatCalculator'>;
-
+const assets = [
+  'Cash and savings',
+  'Gold and silver value',
+  'Business stock for sale',
+  'Other eligible assets',
+];
 export function ZakatCalculatorScreen() {
-  const navigation = useNavigation<Nav>();
-  const headerHeight = useHeaderHeight();
-  const [raw, setRaw] = useState('');
-  const { colors: c, scheme } = useThemePalette();
-  const styles = useMemo(() => createZakatStyles(c, scheme), [c, scheme]);
-
-  const updateCycle = useZakatStore(s => s.updateCycle);
-  const activeCycleId = useZakatStore(s => s.activeCycleId);
-  const cyclesById = useZakatStore(s => s.cyclesById);
-
-  const rupees = useMemo(() => parseRupeesInput(raw), [raw]);
-  const wealthPaise = rupees != null ? rupeesToPaise(rupees) : null;
-  const zakatPaise = wealthPaise != null ? Math.round(wealthPaise * ZAKAT_RATE) : null;
-
-  const applyToCycle = () => {
-    if (!activeCycleId || !cyclesById[activeCycleId]) {
-      AppAlert.show('No active cycle', 'Open Zakat from Tools and pick a cycle first.', undefined, { variant: 'info' });
-      return;
-    }
-    if (zakatPaise == null || zakatPaise < 0) {
-      AppAlert.show('Enter wealth', 'Enter a valid zakatable amount in ₹.', undefined, { variant: 'info' });
-      return;
-    }
-    const cid = activeCycleId;
+  const nav = useNav();
+  const { params } =
+    useRoute<RouteProp<ToolsStackParamList, 'ZakatCalculator'>>();
+  const id = params?.cycleId;
+  const cycle = useZakatStore(s => (id ? s.cyclesById[id] : undefined));
+  const original = useRef(cycle).current;
+  const [itemise, setItemise] = useState(false);
+  const [net, setNet] = useState(() =>
+    original?.zakatableWealthPaise != null
+      ? paiseInput(original.zakatableWealthPaise)
+      : '',
+  );
+  const [entries, setEntries] = useState(() => assets.map(() => ''));
+  const [debts, setDebts] = useState('');
+  const [nisab, setNisab] = useState(() =>
+    original?.nisabPaise ? paiseInput(original.nisabPaise) : '',
+  );
+  const [label, setLabel] = useState(() =>
+    suggestCycleName(useZakatStore.getState().cyclesById),
+  );
+  const c = useHomeTheme();
+  const saving = useRef(false);
+  if (id && (!cycle || cycle.archived)) return <Missing title="Calculator" />;
+  const raw = itemise ? entries : [net];
+  const amounts = raw.map(x => (x.trim() ? parsePaise(x) : 0));
+  const deductions = itemise && debts.trim() ? parsePaise(debts) : 0;
+  const threshold = nisab.trim() ? parsePaise(nisab) : null;
+  const invalid =
+    amounts.includes(null) ||
+    deductions === null ||
+    (!!nisab.trim() && !threshold);
+  const result =
+    invalid || !raw.some(x => x.trim())
+      ? null
+      : estimateZakat(amounts as number[], deductions!, threshold);
+  const canApply =
+    result && (!itemise || threshold) && (!id ? label.trim() : true);
+  function apply() {
+    if (!result || !canApply || saving.current) return;
+    const { net: wealth, due } = result;
+    const target = cycle?.label ?? label.trim();
     AppAlert.show(
-      'Update zakat for this cycle?',
-      `Set obligation to ${formatInrPaise(zakatPaise)} (2.5% of ${formatInrPaise(wealthPaise!)}). Past payments stay the same; remaining balance updates automatically.`,
+      cycle ? 'Update ' + target + '?' : 'Create ' + target + '?',
+      (cycle
+        ? 'Change the target from ' +
+          formatInrPaise(cycle.totalZakatPaise) +
+          ' to '
+        : 'Set a target of ') +
+        formatInrPaise(due) +
+        ' on net wealth of ' +
+        formatInrPaise(wealth) +
+        '. ' +
+        (cycle
+          ? 'Existing payments stay in this cycle.'
+          : 'This will become your selected cycle.'),
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Apply',
+          text: cycle ? 'Apply' : 'Create',
           onPress: () => {
-            updateCycle(cid, {
-              totalZakatPaise: zakatPaise,
-              zakatableWealthPaise: wealthPaise,
-            });
-            navigation.goBack();
+            if (saving.current) return;
+            const state = useZakatStore.getState();
+            const patch = {
+              totalZakatPaise: due,
+              zakatableWealthPaise: wealth,
+              nisabPaise: threshold,
+              targetSet: true,
+            };
+            if (id) {
+              if (
+                state.cyclesById[id]?.updatedAtMs !== original?.updatedAtMs ||
+                !original ||
+                state.cyclesById[id]?.archived
+              ) {
+                AppAlert.show(
+                  'Cycle changed',
+                  'Reopen the calculator to see the latest amount.',
+                );
+                return;
+              }
+              state.updateCycle(id, patch);
+              if (
+                state.cyclesById[id] === useZakatStore.getState().cyclesById[id]
+              ) {
+                AppAlert.show(
+                  'Check cycle details',
+                  'Review this cycle’s dates before applying the estimate.',
+                );
+                return;
+              }
+            } else
+              state.createCycle({
+                label: target,
+                startDateIso: localDate(),
+                year: new Date().getFullYear(),
+                ...patch,
+              });
+            saving.current = true;
+            nav.goBack();
           },
         },
       ],
-      { variant: 'confirmation' }
+      { variant: 'info' },
     );
-  };
-
+  }
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <KeyboardAvoidingView
-        style={styles.safe}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 0}>
-        <ScrollView
-          contentContainerStyle={[styles.pad, { flexGrow: 1 }]}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
-          <SazdaText variant="headlineMedium" color="primary" style={styles.heading}>
-            Zakat calculator
-          </SazdaText>
-          <SazdaText variant="bodyMedium" color="onSurfaceVariant" style={styles.disclaimer}>
-            Enter zakatable wealth in ₹. We apply 2.5% — same rate as before. You can apply the
-            result to your active cycle; previous payments are never changed.
-          </SazdaText>
-
-          <Text style={[styles.inrLabel, { color: c.onSurfaceVariant }]}>Amount (₹)</Text>
-          <TextInput
-            value={raw}
-            onChangeText={setRaw}
-            placeholder="e.g. 500000"
-            keyboardType="decimal-pad"
-            containerStyle={styles.input}
+    <Page
+      title="Zakat calculator"
+      hero={
+        <View style={z.tight}>
+          <Text style={z.kicker}>Estimated Zakat · 2.5%</Text>
+          <Money hero amount={result?.due ?? null} />
+          <Text style={z.detail}>
+            {result
+              ? result.below
+                ? 'Below the entered nisab'
+                : 'Net wealth · ' + formatInrPaise(result.net)
+              : 'Enter your eligible wealth in rupees'}
+          </Text>
+        </View>
+      }
+    >
+      <View style={z.choices}>
+        <Choice
+          label="Net wealth"
+          selected={!itemise}
+          onPress={() => setItemise(false)}
+        />
+        <Choice
+          label="List assets"
+          selected={itemise}
+          onPress={() => setItemise(true)}
+        />
+      </View>
+      <Label muted>
+        For a lunar year. Check which assets and deductions qualify with a
+        trusted scholar. Use values from your assessment date.
+      </Label>
+      {itemise ? (
+        <>
+          {assets.map((title, i) => (
+            <Field
+              key={title}
+              label={title}
+              money
+              value={entries[i]}
+              onChangeText={value =>
+                setEntries(current =>
+                  current.map((v, index) => (index === i ? value : v)),
+                )
+              }
+            />
+          ))}
+          <Field
+            label="Eligible deductions"
+            money
+            value={debts}
+            onChangeText={setDebts}
           />
-
-          <View style={styles.resultCard}>
-            <SazdaText variant="caption" color="onSurfaceVariant">
-              Estimated zakāt (2.5%)
-            </SazdaText>
-            <SazdaText variant="headlineLarge" color="primary" style={styles.resultMain}>
-              {zakatPaise != null ? formatInrPaise(zakatPaise) : '—'}
-            </SazdaText>
-            {rupees != null ? (
-              <SazdaText variant="bodyMedium" color="onSurfaceVariant">
-                On {formatInrPaise(rupeesToPaise(rupees))} entered
-              </SazdaText>
-            ) : (
-              <SazdaText variant="bodyMedium" color="onSurfaceVariant">
-                Enter zakatable amount in rupees
-              </SazdaText>
-            )}
+        </>
+      ) : (
+        <Field
+          label="Net zakatable wealth"
+          money
+          value={net}
+          onChangeText={setNet}
+        />
+      )}
+      <View style={z.tight}>
+        <Field
+          label={itemise ? 'Nisab threshold' : 'Nisab threshold (optional)'}
+          money
+          value={nisab}
+          onChangeText={setNisab}
+        />
+        <Label muted>
+          Enter the rupee value of your chosen gold or silver threshold.
+          {!itemise
+            ? ' Leave blank only if you have already checked eligibility.'
+            : ''}
+        </Label>
+      </View>
+      {invalid && (
+        <Label>
+          Use positive rupee amounts with up to two decimal places. Nisab must
+          be greater than zero.
+        </Label>
+      )}
+      {!invalid && raw.some(x => x.trim()) && !result && (
+        <Label>These amounts are too large to total safely.</Label>
+      )}
+      {itemise && result && !threshold && (
+        <Label>Enter nisab to check the threshold before saving.</Label>
+      )}
+      {cycle ? (
+        <Label>Applying to {cycle.label}</Label>
+      ) : (
+        <Field
+          value={label}
+          onChangeText={setLabel}
+          label="New cycle name"
+          maxLength={64}
+        />
+      )}
+      <View style={[z.card, { backgroundColor: c.soft }]}>
+        <Heading>{result?.below ? 'Below nisab' : 'Your estimate'}</Heading>
+        {result && (
+          <View style={z.line}>
+            <Label>Net wealth</Label>
+            <Money amount={result.net} />
           </View>
-
-          <View style={{ flex: 1 }} />
-
-          <View style={[styles.footer, { backgroundColor: c.surface }]}>
-            <Pressable
-              onPress={applyToCycle}
-              style={({ pressed }) => [
-                styles.applyBtn,
-                { backgroundColor: c.primaryContainer },
-                pressed && { opacity: 0.9 },
-              ]}>
-              <Text style={[styles.applyBtnText, { color: c.onPrimary }]}>
-                Apply to active cycle
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setRaw('')}
-              style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Clear amount">
-              <SazdaText variant="label" color="primary">
-                Clear
-              </SazdaText>
-            </Pressable>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        )}
+        <View style={z.line}>
+          <Label>Estimated Zakat</Label>
+          <Money amount={result?.due ?? null} />
+        </View>
+        <Label muted>
+          Your net wealth, threshold and target are saved. Your individual asset
+          entries stay on this screen.
+        </Label>
+      </View>
+      <Button
+        icon={Calculator}
+        label={cycle ? 'Review new target' : 'Create cycle with estimate'}
+        disabled={!canApply}
+        onPress={apply}
+      />
+      <Button
+        soft
+        label="Clear amounts"
+        onPress={() => {
+          setNet('');
+          setDebts('');
+          setEntries(assets.map(() => ''));
+          setNisab('');
+        }}
+      />
+    </Page>
   );
-}
-
-function createZakatStyles(c: AppPalette, scheme: ResolvedScheme) {
-  const border = scheme === 'dark' ? 'rgba(142,207,178,0.12)' : 'rgba(0, 53, 39, 0.06)';
-  return StyleSheet.create({
-    safe: { flex: 1, backgroundColor: c.surface },
-    body: { flex: 1 },
-    pad: {
-      paddingHorizontal: spacing.lg,
-      paddingBottom: spacing.lg,
-      gap: spacing.lg,
-    },
-    heading: { marginTop: spacing.sm },
-    disclaimer: {
-      lineHeight: 22,
-      opacity: 0.9,
-    },
-    inrLabel: {
-      fontSize: 12,
-      fontWeight: '700',
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
-    },
-    input: {
-      marginTop: spacing.xs,
-    },
-    resultCard: {
-      backgroundColor: c.surfaceContainerLow,
-      borderRadius: radius.md + 6,
-      padding: spacing.xl,
-      gap: spacing.sm,
-      borderWidth: 1,
-      borderColor: border,
-    },
-    resultMain: {
-      marginVertical: spacing.xs,
-    },
-    applyBtn: {
-      minHeight: 48,
-      borderRadius: radius.full,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    applyBtnText: { fontSize: 16, fontWeight: '800' },
-    footer: {
-      paddingHorizontal: spacing.lg,
-      paddingTop: spacing.sm,
-      paddingBottom: spacing.lg,
-      gap: spacing.md,
-    },
-    clearBtn: {
-      alignSelf: 'flex-start',
-      paddingHorizontal: spacing.lg,
-      paddingVertical: spacing.sm,
-      borderRadius: radius.full,
-      backgroundColor: c.surfaceContainerHighest,
-    },
-    pressed: { opacity: 0.88 },
-  });
 }

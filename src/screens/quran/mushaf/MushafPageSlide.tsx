@@ -1,169 +1,206 @@
 import { memo, useMemo } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
-import { useQuery } from '@tanstack/react-query';
-import { loadMushafPagePayload } from '../../../services/mushaf/mushafPageContent';
-import type { MushafThemePalette } from '../../../services/mushaf/mushafTheme';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { iterateAyahsOnPage } from '../../../services/mushaf/mushafPageMap';
 import { toArabicIndicDigits } from '../../../services/mushaf/arabicNumerals';
-import { spacing } from '../../../theme/spacing';
+import { QURAN_TRANSLATION_CREDITS } from '../../../services/quranApi';
+import type { SurahReaderColors } from '../../../services/quran/surahReaderAppearance';
+import { useQuranProgressStore } from '../../../store/quranProgressStore';
+import { fontFamilies, getFontConfig } from '../../../theme/typography';
+import {
+  ReadingHeading,
+  ReadingState,
+  TranslationText,
+} from '../components/ReadingFrame';
+import { useReadingText } from '../useReadingText';
+import { openingText } from '../readerLayout';
+import { arabicTitle } from '../quranLibrary';
 
-type Props = {
-  page: number;
-  width: number;
-  height: number;
-  /** Safe area + reserved space so text never sits under notch or tab bar / FABs. */
-  paddingTop: number;
-  paddingBottom: number;
-  palette: MushafThemePalette;
-  liveScale: SharedValue<number>;
+type Section = { surah: number; first: number; last: number };
+type Appearance = {
+  colors: SurahReaderColors;
+  scale: number;
   showTranslation: boolean;
 };
 
-type LineProps = {
-  line: { arabic: string; translation?: string | null; ref: { surah: number; ayah: number } };
-  idx: number;
-  palette: MushafThemePalette;
-  liveScale: SharedValue<number>;
-  showTranslation: boolean;
-};
+function sectionsOnPage(page: number) {
+  const result: Section[] = [];
+  for (const { surah, ayah } of iterateAyahsOnPage(page)) {
+    const section = result[result.length - 1];
+    if (section?.surah === surah) section.last = ayah;
+    else result.push({ surah, first: ayah, last: ayah });
+  }
+  return result;
+}
 
-const MushafLine = memo(function MushafLine({ line, idx, palette, liveScale, showTranslation }: LineProps) {
-  const arabicStyle = useAnimatedStyle(() => {
-    const s = liveScale.value;
-    const fs = 22 * s;
-    return { fontSize: fs, lineHeight: fs * 1.75 };
-  });
-
-  const transStyle = useAnimatedStyle(() => {
-    const s = liveScale.value;
-    const fs = 14 * s;
-    return { fontSize: fs, lineHeight: fs * 1.45 };
-  });
-
-  return (
-    <View key={`${line.ref.surah}-${line.ref.ayah}-${idx}`} style={styles.ayahBlock}>
-      <View style={styles.arabicRow}>
-        <Animated.Text style={[styles.arabic, { color: palette.text }, arabicStyle]}>
-          {line.arabic}
-        </Animated.Text>
-        <View style={[styles.marker, { borderColor: palette.ayahMarkerBorder, backgroundColor: palette.ayahMarkerBg }]}>
-          <Text style={[styles.markerText, { color: palette.ayahMarkerText }]}>
-            {toArabicIndicDigits(line.ref.ayah)}
-          </Text>
-        </View>
-      </View>
-      {showTranslation && line.translation ? (
-        <Animated.Text style={[styles.translation, { color: palette.textMuted }, transStyle]}>
-          {line.translation}
-        </Animated.Text>
-      ) : null}
-    </View>
-  );
-});
-
-export const MushafPageSlide = memo(function MushafPageSlide({
-  page,
-  width,
-  height,
-  paddingTop,
-  paddingBottom,
-  palette,
-  liveScale,
+function Chapter({
+  section: { surah, first, last },
+  colors: c,
+  scale,
   showTranslation,
-}: Props) {
-  const { data, isPending, isError, refetch } = useQuery({
-    queryKey: ['mushaf', 'page', page],
-    queryFn: () => loadMushafPagePayload(page),
-    retry: false,
-    staleTime: 1000 * 60 * 60 * 24,
-  });
-
-  const body = useMemo(() => {
-    if (!data?.ayahs.length) return null;
-    return data.ayahs.map((line, idx) => (
-      <MushafLine
-        key={`${line.ref.surah}-${line.ref.ayah}-${idx}`}
-        line={line}
-        idx={idx}
-        palette={palette}
-        liveScale={liveScale}
-        showTranslation={showTranslation}
+}: Appearance & { section: Section }) {
+  const language = useQuranProgressStore(st => st.translationLanguage);
+  const { text, translations, failed, waiting, retryTranslation } =
+    useReadingText(surah, showTranslation ? language : null);
+  const data = text.data;
+  const rows = useMemo(
+    () =>
+      data?.ayahs.filter(
+        row => row.numberInSurah >= first && row.numberInSurah <= last,
+      ),
+    [data, first, last],
+  );
+  if (!data || !rows || rows.length !== last - first + 1)
+    return (
+      <ReadingState
+        colors={c}
+        label={`Surah ${surah}`}
+        retry={text.isPending ? undefined : text.refetch}
       />
-    ));
-  }, [data, liveScale, palette, showTranslation]);
-
+    );
+  const opening = openingText(surah, first, rows[0].arabic);
+  const size = (showTranslation ? 28 : 29) * scale;
+  const arabic = [
+    s.arabic,
+    { color: c.ink, fontSize: size, lineHeight: Math.ceil(size * 2.18) },
+  ];
+  const name = arabicTitle(data.surah.name);
+  const range = first === last ? `Ayah ${first}` : `Ayahs ${first}–${last}`;
+  const marker = { color: c.gold, fontSize: size * 0.78 };
   return (
-    <View style={[styles.pageRoot, { width, height, backgroundColor: palette.background }]}>
-      {isPending ? (
-        <ActivityIndicator size="large" color={palette.accent} />
-      ) : isError ? (
-        <Pressable onPress={() => refetch()}>
-          <Text style={{ color: palette.text }}>Could not load page. Tap to retry.</Text>
-        </Pressable>
+    <View>
+      <ReadingHeading
+        colors={c}
+        title={name || data.surah.englishName}
+        arabic={!!name}
+        detail={name ? `${data.surah.englishName}  ·  ${range}` : range}
+      />
+      {opening && (
+        <Text
+          accessibilityLanguage="ar"
+          style={[arabic, s.opening, { fontSize: 26 * scale }]}
+        >
+          {opening.opening}
+        </Text>
+      )}
+      {waiting || failed ? (
+        <ReadingState
+          colors={c}
+          label={
+            language === 'hi' ? 'Hindi translation' : 'English translation'
+          }
+          retry={failed ? retryTranslation : undefined}
+        />
+      ) : null}
+      {showTranslation ? (
+        rows.map(({ arabic: value, numberInSurah: n }) => (
+          <View key={n} style={[s.pair, { borderColor: c.line }]}>
+            <Text
+              selectable
+              accessibilityLanguage="ar"
+              textBreakStrategy="simple"
+              style={arabic}
+            >
+              {n === 1 && opening ? opening.verse : value}
+              <Text style={marker}>{` ﴿${toArabicIndicDigits(n)}﴾`}</Text>
+            </Text>
+            {translations?.[n] ? (
+              <TranslationText
+                colors={c}
+                value={translations[n]}
+                language={language}
+                scale={scale}
+              />
+            ) : null}
+          </View>
+        ))
       ) : (
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            {
-              paddingTop,
-              paddingBottom,
-              paddingHorizontal: spacing.lg,
-            },
-          ]}
-          showsVerticalScrollIndicator
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="handled"
-          bounces>
-          {body}
-        </ScrollView>
+        <Text
+          selectable
+          textBreakStrategy="simple"
+          accessibilityLanguage="ar"
+          style={[arabic, s.flow]}
+        >
+          {rows.map(({ arabic: value, numberInSurah: n }) => (
+            <Text key={n}>
+              {n === 1 && opening ? opening.verse : value}
+              <Text style={marker}>{` ﴿${toArabicIndicDigits(n)}﴾ `}</Text>
+            </Text>
+          ))}
+        </Text>
+      )}
+      {showTranslation && translations && (
+        <Text style={[s.credit, { color: c.muted }]}>
+          {QURAN_TRANSLATION_CREDITS[language]}
+        </Text>
       )}
     </View>
   );
+}
+
+export const MushafPageSlide = memo(function PageSlide({
+  page,
+  width,
+  height,
+  ...appearance
+}: Appearance & { page: number; width: number; height: number }) {
+  const sections = useMemo(() => sectionsOnPage(page), [page]);
+  return (
+    <ScrollView
+      style={{ width, height }}
+      contentContainerStyle={s.page}
+      nestedScrollEnabled
+      directionalLockEnabled
+    >
+      {sections.map(section => (
+        <Chapter key={section.surah} section={section} {...appearance} />
+      ))}
+      <View style={s.end}>
+        <View style={[s.rule, { backgroundColor: appearance.colors.trim }]} />
+        <Text style={[s.pageNumber, { color: appearance.colors.gold }]}>
+          {toArabicIndicDigits(page)}
+        </Text>
+        <View style={[s.rule, { backgroundColor: appearance.colors.trim }]} />
+      </View>
+    </ScrollView>
+  );
 });
 
-const styles = StyleSheet.create({
-  pageRoot: {
-    overflow: 'hidden',
-  },
-  scroll: {
-    flex: 1,
+const s = StyleSheet.create({
+  page: {
+    paddingHorizontal: 23,
+    paddingBottom: 24,
+    paddingTop: 6,
+    maxWidth: 760,
+    alignSelf: 'center',
     width: '100%',
   },
-  scrollContent: {
-    flexGrow: 1,
-    justifyContent: 'flex-start',
-  },
-  ayahBlock: {
-    marginBottom: spacing.md,
-    alignItems: 'center',
-  },
-  arabicRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
   arabic: {
-    textAlign: 'center',
-    flexShrink: 1,
+    paddingTop: 8,
+    ...getFontConfig(fontFamilies.arabic, '400'),
+    writingDirection: 'rtl',
+    textAlign: 'right',
   },
-  marker: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+  opening: { textAlign: 'center', marginBottom: 8 },
+  flow: { paddingBottom: 2 },
+  pair: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+    paddingBottom: 22,
+    gap: 10,
+  },
+  credit: {
+    ...getFontConfig(fontFamilies.body, '500'),
+    fontSize: 12,
+    lineHeight: 19,
+    marginTop: 14,
+  },
+  end: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 12,
+    marginTop: 4,
   },
-  markerText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  translation: {
-    textAlign: 'center',
-    marginTop: spacing.sm,
-    paddingHorizontal: spacing.sm,
-  },
+  rule: { height: StyleSheet.hairlineWidth, width: 42 },
+  pageNumber: { ...getFontConfig(fontFamilies.arabic, '700'), fontSize: 21 },
 });

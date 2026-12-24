@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -18,12 +19,7 @@ import Animated, {
 import {
   ChevronRight,
   SlidersHorizontal,
-  CloudSun,
-  MoonStar,
-  Sun,
   Sunrise,
-  Sunset,
-  CloudMoon,
   Check,
 } from 'lucide-react-native';
 import {
@@ -49,13 +45,7 @@ import {
 } from '../../utils/prayerSchedule';
 import { MotionPressable } from '../../components/atoms/MotionPressable';
 
-const prayers = [
-  ['Fajr', CloudMoon],
-  ['Dhuhr', Sun],
-  ['Asr', CloudSun],
-  ['Maghrib', Sunset],
-  ['Isha', MoonStar],
-] as const;
+import { prayers } from '../../components/molecules/prayerIcons';
 
 type Props = {
   compact?: boolean;
@@ -301,7 +291,11 @@ const s = StyleSheet.create({
     letterSpacing: -0.55,
   },
   track: { flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 46 },
-  trackText: { ...getFontConfig(fontFamilies.body, '700'), fontSize: 13 },
+  trackText: {
+    ...getFontConfig(fontFamilies.body, '700'),
+    fontSize: 13,
+    includeFontPadding: false,
+  },
   group: { flexDirection: 'row' },
   highlight: {
     width:'20%',
@@ -370,5 +364,7 @@ const s = StyleSheet.create({
     maxWidth: '100%',
     ...getFontConfig(fontFamilies.body, '600'),
     fontSize: 13,
+    includeFontPadding: false,
+    paddingVertical: Platform.OS === 'android' ? 1.5 : 0,
   },
 });

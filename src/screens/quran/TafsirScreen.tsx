@@ -1,194 +1,256 @@
-import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useNavigation, useRoute } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { RouteProp } from '@react-navigation/native';
+import { useEffect } from 'react';
+import { ScrollView, View, Text, StyleSheet } from 'react-native';
 import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react-native';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
+  useNavigation,
+  useRoute,
+  type RouteProp,
+} from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { BookOpen } from 'lucide-react-native';
+import { MotionPressable } from '../../components/atoms/MotionPressable';
 import type { QuranStackParamList } from '../../navigation/types';
-import { fetchAllSurahs, fetchAyahTafsir } from '../../services/quranApi';
-import { radius } from '../../theme/radius';
-import type { AppPalette } from '../../theme/useThemePalette';
-import type { ResolvedScheme } from '../../theme/useThemePalette';
+import {
+  fetchAyahTafsir,
+  QURAN_TRANSLATION_CREDITS,
+} from '../../services/quranApi';
+import { useSurahCatalog } from '../../services/quran/catalog';
+import { getSurahReaderColors } from '../../services/quran/surahReaderAppearance';
+import { useQuranProgressStore } from '../../store/quranProgressStore';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
 import { useThemePalette } from '../../theme/useThemePalette';
-import { spacing } from '../../theme/spacing';
+import {
+  ReadingFrame,
+  ReadingHeading,
+  ReadingState,
+  TranslationSwitch,
+  TranslationText,
+} from './components/ReadingFrame';
+import { useReadingText } from './useReadingText';
 
 type Nav = NativeStackNavigationProp<QuranStackParamList, 'Tafsir'>;
-type R = RouteProp<QuranStackParamList, 'Tafsir'>;
+type Route = RouteProp<QuranStackParamList, 'Tafsir'>;
+
+function commentary(surah: number, ayah: number) {
+  return {
+    queryKey: ['quran', 'tafsir', surah, ayah],
+    queryFn: () => fetchAyahTafsir(surah, ayah),
+    networkMode: 'always' as const,
+    retry: false,
+    staleTime: 6 * 60 * 60 * 1000,
+  };
+}
 
 export function TafsirScreen() {
-  const { colors: c, scheme } = useThemePalette();
-  const styles = useMemo(() => createTafsirStyles(c, scheme), [c, scheme]);
-  const readFg = scheme === 'dark' ? c.onPrimaryContainer : c.onPrimary;
-
-  const navigation = useNavigation<Nav>();
-  const route = useRoute<R>();
-  const { surahNumber, ayahNumber } = route.params;
-
-  const { data: surahList } = useQuery({
-    queryKey: ['quran', 'surahs'],
-    queryFn: fetchAllSurahs,
-    staleTime: 1000 * 60 * 60 * 24,
-  });
-  const surahMeta = surahList?.find(s => s.number === surahNumber);
-
-  const {
-    data: tafsir,
-    isPending,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey: ['quran', 'tafsir', surahNumber, ayahNumber],
-    queryFn: () => fetchAyahTafsir(surahNumber, ayahNumber),
-  });
-
-  const maxAyah = surahMeta?.numberOfAyahs ?? 999;
-  const canPrev = ayahNumber > 1;
-  const canNext = ayahNumber < maxAyah;
-
-  const go = (a: number) => {
-    navigation.replace('Tafsir', { surahNumber, ayahNumber: a });
+  const nav = useNavigation<Nav>();
+  const { params } = useRoute<Route>();
+  const { surahNumber: sn, ayahNumber: n } = params;
+  const { scheme, solar } = useThemePalette();
+  const theme = useQuranProgressStore(st => st.surahReaderTheme);
+  const c = theme
+    ? getSurahReaderColors(theme)
+    : solar?.reader ?? getSurahReaderColors(scheme);
+  const scale = useQuranProgressStore(st => st.surahReaderFontScale);
+  const language = useQuranProgressStore(st => st.translationLanguage);
+  const saved = useQuranProgressStore(st =>
+    st.bookmarks.some(b => b.surahNumber === sn && b.ayahNumber === n),
+  );
+  const { data: catalog } = useSurahCatalog();
+  const { text, translations, failed, retryTranslation } = useReadingText(
+    sn,
+    language,
+  );
+  const surah = text.data?.surah ?? catalog[sn - 1];
+  const count = surah.numberOfAyahs;
+  const verse = text.data?.ayahs.find(a => a.numberInSurah === n);
+  const tafsir = useQuery(commentary(sn, n));
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!tafsir.isSuccess || n >= count) return;
+    const task = setTimeout(() => {
+      client.prefetchQuery(commentary(sn, n + 1));
+    }, 350);
+    return () => clearTimeout(task);
+  }, [client, count, n, sn, tafsir.isSuccess]);
+  const openReader = () => {
+    const routes = nav.getState().routes;
+    if (routes[routes.length - 2]?.name === 'SurahReader')
+      nav.popTo('SurahReader', params);
+    else nav.navigate('SurahReader', params);
   };
-
-  const goPrev = () => {
-    if (canPrev) go(ayahNumber - 1);
-  };
-
-  const goNext = () => {
-    if (canNext) go(ayahNumber + 1);
-  };
-
+  const arabicSize = 30 * scale;
+  const tafsirSize = 23 * scale;
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.header}>
-        <Pressable onPress={() => navigation.goBack()} style={styles.hit} accessibilityLabel="Back">
-          <ArrowLeft size={24} color={c.primary} strokeWidth={2} />
-        </Pressable>
-        <View style={styles.headerMid}>
-          <SazdaText variant="headlineMedium" color="primary" numberOfLines={1}>
-            Tafseer
-          </SazdaText>
-          <SazdaText variant="caption" color="onSurfaceVariant" numberOfLines={1}>
-            {surahMeta?.englishName ?? `Surah ${surahNumber}`} · Ayah {ayahNumber}
-          </SazdaText>
+    <ReadingFrame
+      mode="tafsir"
+      colors={c}
+      current={n}
+      count={count}
+      subtitle={`${surah.englishName}  ·  Ayah ${n}`}
+      jump={ayahNumber => nav.setParams({ ayahNumber })}
+      back={() => nav.goBack()}
+      saved={saved}
+      toggleSave={() => {
+        const { addBookmark, removeBookmark } =
+          useQuranProgressStore.getState();
+        if (saved) removeBookmark(sn, n);
+        else addBookmark(sn, n);
+      }}
+      footer={
+        <MotionPressable
+          style={[s.read, { backgroundColor: c.soft }]}
+          accessibilityLabel={`Open ayah ${n} in the surah reader`}
+          onPress={openReader}
+        >
+          <BookOpen size={18} color={c.accent} />
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[s.readLabel, { color: c.accent }]}
+          >
+            Read in surah
+          </Text>
+        </MotionPressable>
+      }
+    >
+      <ScrollView key={`${sn}:${n}`} contentContainerStyle={s.content}>
+        {verse ? (
+          <Text
+            selectable
+            textBreakStrategy="simple"
+            accessibilityLanguage="ar"
+            style={[
+              s.arabic,
+              s.verse,
+              {
+                color: c.ink,
+                fontSize: arabicSize,
+                lineHeight: Math.ceil(2.16 * arabicSize),
+              },
+            ]}
+          >
+            {verse.arabic}
+          </Text>
+        ) : (
+          <ReadingState
+            colors={c}
+            label="ayah"
+            retry={text.isPending ? undefined : text.refetch}
+          />
+        )}
+        <View style={[s.translation, { borderColor: c.line }]}>
+          <View style={s.languageRow}>
+            <Text
+              accessibilityRole="header"
+              style={[s.label, { color: c.ink }]}
+            >
+              Translation
+            </Text>
+            <TranslationSwitch colors={c} />
+          </View>
+          {translations?.[n] ? (
+            <>
+              <TranslationText
+                colors={c}
+                language={language}
+                value={translations[n]}
+                scale={scale}
+              />
+              <Text style={[s.source, { color: c.muted }]}>
+                {QURAN_TRANSLATION_CREDITS[language]}
+              </Text>
+            </>
+          ) : !text.isError ? (
+            <ReadingState
+              colors={c}
+              label={
+                language === 'hi' ? 'Hindi translation' : 'English translation'
+              }
+              retry={failed ? retryTranslation : undefined}
+            />
+          ) : null}
         </View>
-        <View style={styles.hit} />
-      </View>
-
-      {tafsir ? (
-        <SazdaText variant="caption" color="secondary" style={styles.source}>
-          {tafsir.editionName} ({tafsir.editionIdentifier})
-        </SazdaText>
-      ) : null}
-
-      {isPending ? (
-        <ActivityIndicator style={styles.loader} color={c.primary} size="large" />
-      ) : isError ? (
-        <Pressable onPress={() => refetch()} style={styles.error}>
-          <SazdaText variant="bodyMedium" color="error" align="center">
-            Could not load the Tafseer. Tap to try again.
-          </SazdaText>
-        </Pressable>
-      ) : (
-        <ScrollView
-          contentContainerStyle={styles.body}
-          showsVerticalScrollIndicator={false}>
-          <SazdaText variant="body" color="onSurface" align="right" rtl style={styles.tafsirText}>
-            {tafsir?.text}
-          </SazdaText>
-          <SazdaText variant="caption" color="onSurfaceVariant" style={styles.note}>
-            This Tafseer is in Arabic and comes from api.alquran.cloud.
-          </SazdaText>
-        </ScrollView>
-      )}
-
-      <View style={styles.footer}>
-        <Pressable
-          onPress={goPrev}
-          disabled={!canPrev}
-          style={[styles.navBtn, !canPrev && styles.navDisabled]}>
-          <ChevronLeft size={22} color={c.primary} strokeWidth={2} />
-          <SazdaText variant="bodyMedium" color="primary">
-            Previous
-          </SazdaText>
-        </Pressable>
-        <Pressable onPress={() => navigation.navigate('SurahReader', { surahNumber, ayahNumber })} style={styles.readBtn}>
-          <SazdaText variant="bodyMedium" color={readFg} style={styles.readBtnText}>
-            Read ayah
-          </SazdaText>
-        </Pressable>
-        <Pressable
-          onPress={goNext}
-          disabled={!canNext}
-          style={[styles.navBtn, !canNext && styles.navDisabled]}>
-          <SazdaText variant="bodyMedium" color="primary">
-            Next
-          </SazdaText>
-          <ChevronRight size={22} color={c.primary} strokeWidth={2} />
-        </Pressable>
-      </View>
-    </SafeAreaView>
+        <ReadingHeading
+          title="Al-Muyassar"
+          detail="Tafseer in Arabic"
+          colors={c}
+        />
+        {tafsir.data ? (
+          <Text
+            selectable
+            textBreakStrategy="simple"
+            accessibilityLanguage="ar"
+            style={[
+              s.arabic,
+              {
+                color: c.body,
+                fontSize: tafsirSize,
+                lineHeight: Math.ceil(tafsirSize * 1.85),
+              },
+            ]}
+          >
+            {tafsir.data.text}
+          </Text>
+        ) : (
+          <ReadingState
+            colors={c}
+            label="Tafseer"
+            retry={
+              tafsir.isError || tafsir.isPaused ? tafsir.refetch : undefined
+            }
+          />
+        )}
+      </ScrollView>
+    </ReadingFrame>
   );
 }
-
-function createTafsirStyles(c: AppPalette, scheme: ResolvedScheme) {
-  const heroFill = scheme === 'dark' ? c.primaryContainer : c.primary;
-
-  return StyleSheet.create({
-  safe: { flex: 1, backgroundColor: c.surface },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: scheme === 'dark' ? 'rgba(142,207,178,0.12)' : 'rgba(0,53,39,0.08)',
+const s = StyleSheet.create({
+  content: {
+    width: '100%',
+    maxWidth: 760,
+    alignSelf: 'center',
+    paddingHorizontal: 24,
+    paddingBottom: 34,
+    paddingTop: 20,
   },
-  hit: { width: 44, height: 44, justifyContent: 'center' },
-  headerMid: { flex: 1, minWidth: 0 },
-  source: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, fontWeight: '600' },
-  loader: { marginTop: spacing.x3xl },
-  error: { padding: spacing.xl },
-  body: { padding: spacing.lg, paddingBottom: spacing.xl },
-  tafsirText: {
-    fontSize: 18,
-    lineHeight: 32,
-    marginBottom: spacing.lg,
+  arabic: {
+    ...getFontConfig(fontFamilies.arabic, '400'),
+    writingDirection: 'rtl',
+    textAlign: 'right',
   },
-  note: { fontStyle: 'italic', opacity: 0.85 },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
+  verse: { paddingVertical: 10, marginBottom: 14 },
+  translation: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: scheme === 'dark' ? 'rgba(142,207,178,0.12)' : 'rgba(0,53,39,0.08)',
+    paddingTop: 18,
+    gap: 14,
+    paddingBottom: 12,
   },
-  navBtn: {
+  languageRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  label: {
+    ...getFontConfig(fontFamilies.arabic, '700'),
+    fontSize: 24,
+    includeFontPadding: false,
+    flexShrink: 1,
+    maxWidth: '48%',
+  },
+  source: {
+    ...getFontConfig(fontFamilies.body, '500'),
+    fontSize: 12,
+    lineHeight: 19,
+  },
+  read: {
+    flex: 1,
     flexDirection: 'row',
+    gap: 9,
+    minHeight: 48,
     alignItems: 'center',
-    gap: 4,
-    padding: spacing.sm,
-    opacity: 1,
+    justifyContent: 'center',
+    borderRadius: 26,
+    paddingHorizontal: 16,
   },
-  navDisabled: { opacity: 0.35 },
-  readBtn: {
-    backgroundColor: heroFill,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.full,
+  readLabel: {
+    ...getFontConfig(fontFamilies.body, '700'),
+    fontSize: 15,
+    flexShrink: 1,
   },
-  readBtnText: { fontWeight: '700' },
 });
-}
-

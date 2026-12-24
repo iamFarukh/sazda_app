@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { AppState, DeviceEventEmitter } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useQuery } from '@tanstack/react-query';
@@ -66,7 +66,7 @@ export type UsePrayerTimesHomeResult = {
 const deviceZone = () =>
   Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
-export function usePrayerTimesHome(): UsePrayerTimesHomeResult {
+export function usePrayerLocation() {
   const saved = usePrayerLocationStore(s => s.saved);
   const coords = useMemo(
     () => (saved ? { lat: saved.latitude, lon: saved.longitude } : null),
@@ -87,63 +87,101 @@ export function usePrayerTimesHome(): UsePrayerTimesHomeResult {
     () => fetchAndPersistPrayerLocation(true),
     [],
   );
-  const [active, setActive] = useState(AppState.currentState === 'active');
+  const enabled = !!coords;
+  useFocusEffect(
+    useCallback(() => {
+      let idle: number | undefined;
+      const refresh = () => {
+        fetchAndPersistPrayerLocation();
+      };
+      const sync = () => {
+        if (idle !== undefined) cancelIdleCallback(idle);
+        if (AppState.currentState !== 'active') return;
+        if (enabled) idle = requestIdleCallback(refresh, { timeout: 1200 });
+        else refresh();
+      };
+      const sub = AppState.addEventListener('change', sync);
+      sync();
+      return () => {
+        sub.remove();
+        if (idle !== undefined) cancelIdleCallback(idle);
+      };
+    }, [enabled]),
+  );
+  const locationStatus = !saved
+    ? locating
+      ? 'Finding location…'
+      : 'Location needed'
+    : status !== 'ready'
+    ? 'Saved location'
+    : saved.approximate
+    ? 'Approximate location'
+    : 'Current location';
+  const locationCityLabel = !saved
+    ? 'Set location'
+    : saved.city === '…'
+    ? `${saved.latitude.toFixed(2)}°, ${saved.longitude.toFixed(2)}°`
+    : saved.city;
+  const locationLine = saved
+    ? `${locationCityLabel} · ${locationStatus}`
+    : 'Location needed for salah times';
+
+  return {
+    coords,
+    permissionDenied,
+    locating,
+    locationAction,
+    locationStatus,
+    locationError,
+    requestLocation,
+    locationLine,
+    locationCityLabel,
+  };
+}
+
+export function usePrayerTimesHome(): UsePrayerTimesHomeResult {
+  const location = usePrayerLocation();
+  const { coords } = location;
   const [zone, setZone] = useState(deviceZone);
   const [tick, setTick] = useState(Date.now);
   const enabled = !!coords;
 
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') setZone(deviceZone());
-      setActive(state === 'active');
-    });
-    const travel = DeviceEventEmitter.addListener(
-      'SazdaTimeZoneChanged',
-      () => {
-        setZone(deviceZone());
-        setTick(Date.now());
-      },
-    );
-    return () => {
-      sub.remove();
-      travel.remove();
-    };
-  }, []);
-
-  // A focus effect, not useIsFocused, so tab switches don't re-render the
-  // screen. Within the same minute the tick below keeps its previous value.
+  // AppState used to update every mounted Home, Qibla and tracker on
+  // resume. Only the visible screen needs a running clock or location fix.
   useFocusEffect(
     useCallback(() => {
-      if (!active) return;
-      // A saved location is immediately usable while a tab is coming into view.
-      const refresh = () => {
-        fetchAndPersistPrayerLocation();
-      };
-      const idle = enabled
-        ? requestIdleCallback(refresh, { timeout: 1200 })
-        : null;
-      if (!enabled) refresh();
-      const interval = 60_000;
-      // Prayer starts are on wall-clock minutes. Don't wait up to 59 seconds
-      // after a transition when the screen was opened mid-minute.
       let timer: ReturnType<typeof setTimeout>;
+      const stop = () => {
+        clearTimeout(timer);
+      };
       const updateClock = () => {
         const now = Date.now();
+        const minute = 60_000;
         setTick(previous =>
-          Math.floor(previous / interval) === Math.floor(now / interval)
+          Math.floor(previous / minute) === Math.floor(now / minute)
             ? previous
             : now,
         );
-        timer = setTimeout(updateClock, interval - (now % interval));
+        timer = setTimeout(updateClock, minute - (now % minute));
       };
-      updateClock();
+      const resume = () => {
+        stop();
+        if (AppState.currentState !== 'active') return;
+        setZone(deviceZone());
+        updateClock();
+      };
+      const sub = AppState.addEventListener('change', resume);
+      const travel = DeviceEventEmitter.addListener(
+        'SazdaTimeZoneChanged',
+        resume,
+      );
+      resume();
       return () => {
-        clearTimeout(timer);
-        if (idle != null) cancelIdleCallback(idle);
+        stop();
+        sub.remove();
+        travel.remove();
       };
-      // A time zone change restarts the wall-clock alignment.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [active, enabled, zone]),
+    }, []),
   );
 
   const dateKey = dayjs(tick).format('DD-MM-YYYY');
@@ -227,24 +265,6 @@ export function usePrayerTimesHome(): UsePrayerTimesHomeResult {
 
   const prayerPeriodNote = hero?.periodNote ?? null;
 
-  const locationStatus = !saved
-    ? locating
-      ? 'Finding location…'
-      : 'Location needed'
-    : status !== 'ready'
-    ? 'Saved location'
-    : saved.approximate
-    ? 'Approximate location'
-    : 'Current location';
-  const locationCityLabel = !saved
-    ? 'Set location'
-    : saved.city === '…'
-    ? `${saved.latitude.toFixed(2)}°, ${saved.longitude.toFixed(2)}°`
-    : saved.city;
-  const locationLine = saved
-    ? `${locationCityLabel} · ${locationStatus}`
-    : 'Location needed for salah times';
-
   const refetchPrayers = useCallback(async () => {
     if (!enabled) return;
     await Promise.all([
@@ -256,13 +276,7 @@ export function usePrayerTimesHome(): UsePrayerTimesHomeResult {
 
   const usingSaved = savedWindow && (!todayQuery.data || !tomorrowQuery.data);
   return {
-    coords,
-    permissionDenied,
-    locating,
-    locationAction,
-    locationStatus,
-    locationError,
-    requestLocation,
+    ...location,
     prayerLoading:
       enabled &&
       ((!todayTimes && todayQuery.isPending) ||
@@ -276,8 +290,6 @@ export function usePrayerTimesHome(): UsePrayerTimesHomeResult {
     currentPrayerLabel,
     currentPrayerTimeLabel,
     nextPrayerLabel,
-    locationLine,
-    locationCityLabel,
     methodNote: `${methods[calc.method].name} · ${schools[calc.asrMadhab]}${
       usingSaved ? (savedWindow.cached ? ' · Saved' : ' · Offline') : ''
     }`,

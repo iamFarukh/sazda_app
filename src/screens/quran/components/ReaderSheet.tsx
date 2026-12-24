@@ -1,14 +1,17 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { TranslationSwitch } from './TranslationControl';
 import { pickerStart } from '../readerLayout';
 import { TrueSheet } from '@lodev09/react-native-true-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,12 +22,14 @@ import {
   getSurahReaderColors,
   type SurahReaderColors,
 } from '../../../services/quran/surahReaderAppearance';
+import { useMushafReaderStore } from '../../../store/mushafReaderStore';
 import { useQuranProgressStore } from '../../../store/quranProgressStore';
 import { fontFamilies, getFontConfig } from '../../../theme/typography';
 import { hapticLight } from '../../../utils/appHaptics';
 
 const themes = [null, 'light', 'sepia', 'dark'] as const;
 type SheetProps = {
+  mode?: 'mushaf' | 'tafsir' | 'surah';
   page: 'appearance' | 'jump';
   colors: SurahReaderColors;
   current: number;
@@ -33,12 +38,20 @@ type SheetProps = {
   close: () => void;
 };
 
-function Appearance({ colors: c }: { colors: SurahReaderColors }) {
-  const theme = useQuranProgressStore(state => state.surahReaderTheme);
-  const scale = useQuranProgressStore(state => state.surahReaderFontScale);
-  const translation = useQuranProgressStore(state => state.showTranslation);
-  const { setSurahReaderTheme, setSurahReaderFontScale, setShowTranslation } =
-    useQuranProgressStore.getState();
+function Appearance({ colors: c, mode }: Pick<SheetProps, 'colors' | 'mode'>) {
+  const book = mode === 'mushaf';
+  const pageTheme = useMushafReaderStore(st => (book ? st.theme : null));
+  const pageSize = useMushafReaderStore(st => (book ? st.fontScale : null));
+  const surahTheme = useQuranProgressStore(st =>
+    book ? null : st.surahReaderTheme,
+  );
+  const surahSize = useQuranProgressStore(st => st.surahReaderFontScale);
+  const theme = book ? pageTheme : surahTheme;
+  const scale = pageSize ?? surahSize;
+  const { setTheme, setFontScale } = useMushafReaderStore.getState();
+  const surah = useQuranProgressStore.getState();
+  const changeTheme = book ? setTheme : surah.setSurahReaderTheme;
+  const changeSize = book ? setFontScale : surah.setSurahReaderFontScale;
   const label = [s.label, { color: c.ink }];
   const rule = [s.option, { borderColor: c.line }];
   return (
@@ -56,7 +69,7 @@ function Appearance({ colors: c }: { colors: SurahReaderColors }) {
               key={name}
               style={s.choice}
               onPress={() => {
-                setSurahReaderTheme(t);
+                changeTheme(t);
                 hapticLight();
               }}
             >
@@ -93,43 +106,107 @@ function Appearance({ colors: c }: { colors: SurahReaderColors }) {
             accessibilityLabel="Smaller text"
             disabled={scale <= 0.85}
             style={s.hit}
-            onPress={() => setSurahReaderFontScale(scale - 0.05)}
+            onPress={() => changeSize(scale - 0.05)}
           >
             <Minus size={20} color={scale <= 0.85 ? c.muted : c.accent} />
           </MotionPressable>
-          <Text
-            accessibilityLiveRegion="polite"
-            style={[s.percent, { color: c.ink }]}
-            maxFontSizeMultiplier={1.35}
+          <MotionPressable
+            accessibilityLabel={`Text size ${Math.round(
+              scale * 100,
+            )} percent. Reset to 100 percent`}
+            style={s.reset}
+            onPress={() => changeSize(1)}
           >
-            {Math.round(scale * 100)}%
-          </Text>
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[s.percent, { color: c.ink }]}
+              maxFontSizeMultiplier={1.35}
+            >
+              {Math.round(scale * 100)}%
+            </Text>
+          </MotionPressable>
           <MotionPressable
             accessibilityLabel="Larger text"
             disabled={scale >= 1.6}
             style={s.hit}
-            onPress={() => setSurahReaderFontScale(scale + 0.05)}
+            onPress={() => changeSize(scale + 0.05)}
           >
             <Plus size={20} color={scale >= 1.6 ? c.muted : c.accent} />
           </MotionPressable>
         </View>
       </View>
-      <View style={rule}>
-        <Text style={label}>English translation</Text>
-        <Switch
-          accessibilityLabel="English translation"
-          trackColor={{ true: c.accent, false: c.line }}
-          thumbColor={c.paper}
-          value={translation}
-          onValueChange={setShowTranslation}
-        />
-      </View>
+      {mode === 'surah' && <TranslationOptions colors={c} />}
     </>
+  );
+}
+function TranslationOptions({ colors: c }: Pick<SheetProps, 'colors'>) {
+  const show = useQuranProgressStore(st => st.showTranslation);
+  return (
+    <View style={[s.option, { borderColor: c.line }]}>
+      <TranslationSwitch
+        colors={c}
+        visible={show}
+        setVisible={useQuranProgressStore.getState().setShowTranslation}
+      />
+    </View>
+  );
+}
+
+// Keep typing local to the input. Re-rendering the native sheet while its
+// keyboard is moving can reset the sheet position mid-tap on Android.
+function PageEntry({
+  count,
+  colors: c,
+  jump,
+  dismiss,
+}: Pick<SheetProps, 'count' | 'colors' | 'jump'> & { dismiss: () => void }) {
+  const [entry, setEntry] = useState('');
+  const valid =
+    Number.isInteger(Number(entry)) &&
+    Number(entry) >= 1 &&
+    Number(entry) <= count;
+  const submit = () => {
+    if (!valid) return;
+    dismiss();
+    jump(Number(entry));
+  };
+
+  return (
+    <View style={s.direct}>
+      <TextInput
+        value={entry}
+        onChangeText={input => setEntry(input.replace(/[^0-9]/g, ''))}
+        onSubmitEditing={submit}
+        keyboardType="number-pad"
+        returnKeyType="go"
+        submitBehavior={valid ? 'blurAndSubmit' : 'submit'}
+        accessibilityHint="Enter a page number and press Go"
+        maxLength={3}
+        placeholder={`Page 1–${count}`}
+        placeholderTextColor={c.muted}
+        accessibilityLabel={`Page number, 1 to ${count}`}
+        style={[s.input, { backgroundColor: c.soft, color: c.ink }]}
+      />
+      {Platform.OS !== 'android' && (
+        <MotionPressable
+          style={[s.submit, { backgroundColor: valid ? c.accent : c.soft }]}
+          disabled={!valid}
+          accessibilityState={{ disabled: !valid }}
+          accessibilityLabel="Go to entered page"
+          onPress={submit}
+        >
+          <Text style={[s.label, { color: valid ? c.paper : c.muted }]}>
+            Go
+          </Text>
+        </MotionPressable>
+      )}
+    </View>
   );
 }
 
 const rowHeight = 54;
 export function ReaderSheet({
+  mode = 'surah',
   page,
   colors: c,
   current,
@@ -142,8 +219,14 @@ export function ReaderSheet({
   const sheet = useRef<TrueSheet>(null);
   const grid = useRef<FlatList<number[]>>(null);
   const didDismiss = useTrueSheetOpenSync(sheet, true, close);
-  const dismiss = () => sheet.current?.dismiss();
+  const dismiss = () => {
+    Keyboard.dismiss();
+    sheet.current?.dismiss();
+  };
+  const unit = mode === 'mushaf' ? 'page' : 'ayah';
   const jumping = page === 'jump';
+  const direct = jumping && mode === 'mushaf';
+  const topHeight = direct ? 152 : 88;
   const columns = Math.max(3, Math.min(7, Math.floor((width - 36) / 51)));
   const rows = useMemo(
     () =>
@@ -160,7 +243,10 @@ export function ReaderSheet({
   const paddingBottom = Math.max(22, bottom + 12);
   const pageRows = Math.max(
     1,
-    Math.min(8, Math.floor((height * 0.9 - 88 - paddingBottom) / rowHeight)),
+    Math.min(
+      8,
+      Math.floor((height * 0.9 - topHeight - paddingBottom) / rowHeight),
+    ),
   );
   const startRow = pickerStart(current, columns, rows.length, pageRows);
   const alignSelection = () =>
@@ -172,8 +258,8 @@ export function ReaderSheet({
     0.9,
     ((jumping
       ? Math.min(rows.length, 8) * rowHeight
-      : 356 * Math.min(1.35, fontScale)) +
-      88 +
+      : (mode === 'surah' ? 368 : 294) * Math.min(1.35, fontScale)) +
+      topHeight +
       paddingBottom) /
       height,
   );
@@ -198,7 +284,7 @@ export function ReaderSheet({
           numberOfLines={1}
           adjustsFontSizeToFit
         >
-          {jumping ? 'Go to ayah' : 'Reading preferences'}
+          {jumping ? `Go to ${unit}` : 'Reading preferences'}
         </Text>
         <MotionPressable
           style={[s.hit, { backgroundColor: c.soft }]}
@@ -208,8 +294,12 @@ export function ReaderSheet({
           <X color={c.ink} size={20} />
         </MotionPressable>
       </View>
+      {direct && (
+        <PageEntry count={count} colors={c} jump={jump} dismiss={dismiss} />
+      )}
       {jumping ? (
         <FlatList
+          keyboardShouldPersistTaps="handled"
           nestedScrollEnabled
           data={rows}
           ref={grid}
@@ -232,7 +322,7 @@ export function ReaderSheet({
                   <Pressable
                     key={n}
                     style={s.cell}
-                    accessibilityLabel={`Go to ayah ${n}`}
+                    accessibilityLabel={`Go to ${unit} ${n}`}
                     accessibilityRole="button"
                     accessibilityState={{ selected: n === current }}
                     onPress={() => {
@@ -278,7 +368,7 @@ export function ReaderSheet({
           nestedScrollEnabled
           contentContainerStyle={[s.content, { paddingBottom }]}
         >
-          <Appearance colors={c} />
+          <Appearance mode={mode} colors={c} />
           <MotionPressable
             onPress={dismiss}
             style={[s.done, { backgroundColor: c.accent }]}
@@ -291,6 +381,27 @@ export function ReaderSheet({
   );
 }
 const s = StyleSheet.create({
+  direct: {
+    height: 64,
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 22,
+    paddingBottom: 14,
+  },
+  input: {
+    flex: 1,
+    paddingHorizontal: 18,
+    borderRadius: 22,
+    fontSize: 16,
+    ...getFontConfig(fontFamilies.body, '600'),
+  },
+  submit: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 72,
+    borderRadius: 22,
+  },
+  reset: { minHeight: 44, justifyContent: 'center' },
   handle: {
     alignSelf: 'center',
     height: 4,

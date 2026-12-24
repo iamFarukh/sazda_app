@@ -7,11 +7,12 @@ import {
   Play,
   RefreshCw,
 } from 'lucide-react-native';
-import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { getFontConfig, fontFamilies } from '../../../theme/typography';
 import type { SurahReaderColors } from '../../../services/quran/surahReaderAppearance';
 import type { AyahReaderRow } from '../../../services/quranApi';
 import { useQuranProgressStore } from '../../../store/quranProgressStore';
+import type { QuranTranslation } from '../../../services/quranApi';
+import { TranslationText } from './TranslationControl';
 import { openingText } from '../readerLayout';
 import { hapticLight } from '../../../utils/appHaptics';
 
@@ -21,6 +22,7 @@ type Props = {
   colors: SurahReaderColors;
   scale: number;
   translation: boolean;
+  translationLanguage: QuranTranslation;
   playback: 'playing' | 'loading' | 'paused' | null;
   fetching: boolean;
   play: (item: AyahReaderRow) => void;
@@ -38,6 +40,7 @@ export const ReaderVerse = memo(function ReaderVerseView({
   colors: c,
   scale,
   translation,
+  translationLanguage,
   playback,
   fetching,
   play,
@@ -48,7 +51,6 @@ export const ReaderVerse = memo(function ReaderVerseView({
   const saved = useQuranProgressStore(state =>
     state.bookmarks.some(b => b.surahNumber === surah && b.ayahNumber === n),
   );
-  const reduced = useReducedMotion();
   const waiting = playback === 'loading' || (!item.audioUrl && fetching);
   const playingNow = playback === 'playing';
   const unavailable = !item.audioUrl && !fetching;
@@ -145,16 +147,12 @@ export const ReaderVerse = memo(function ReaderVerseView({
           onPress={mark}
         >
           {saved ? (
-            <Animated.View
-              entering={reduced ? undefined : FadeIn.duration(170)}
-            >
-              <Bookmark
-                size={20}
-                color={c.gold}
-                fill={c.gold}
-                strokeWidth={1.7}
-              />
-            </Animated.View>
+            <Bookmark
+              size={20}
+              color={c.gold}
+              fill={c.gold}
+              strokeWidth={1.7}
+            />
           ) : (
             <Bookmark size={20} color={c.muted} fill="none" strokeWidth={1.7} />
           )}
@@ -165,7 +163,7 @@ export const ReaderVerse = memo(function ReaderVerseView({
           s.arabic,
           {
             fontSize: 29 * scale,
-            lineHeight: Math.round(56 * scale),
+            lineHeight: Math.ceil(63 * scale),
             color: c.ink,
           },
         ]}
@@ -175,18 +173,14 @@ export const ReaderVerse = memo(function ReaderVerseView({
         {opening?.verse ?? item.arabic}
       </Text>
       {translation && !!item.translation && (
-        <Text
-          style={[
-            s.translation,
-            {
-              fontSize: 16 * scale,
-              lineHeight: Math.round(27 * scale),
-              color: c.body,
-            },
-          ]}
-        >
-          {item.translation}
-        </Text>
+        <View style={s.translation}>
+          <TranslationText
+            value={item.translation}
+            colors={c}
+            language={translationLanguage}
+            scale={scale}
+          />
+        </View>
       )}
     </View>
   );
@@ -247,12 +241,7 @@ const s = StyleSheet.create({
     ...getFontConfig(fontFamilies.arabic, '400'),
     textAlign: 'right',
     writingDirection: 'rtl',
-    includeFontPadding: false,
+    paddingTop: 6,
   },
-  translation: {
-    marginTop: 8,
-    ...getFontConfig(fontFamilies.body, '500'),
-    textAlign: 'left',
-    writingDirection: 'ltr',
-  },
+  translation: { marginTop: 8 },
 });

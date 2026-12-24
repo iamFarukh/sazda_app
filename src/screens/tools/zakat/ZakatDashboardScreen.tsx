@@ -1,298 +1,381 @@
-import { useCallback, useMemo, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import Svg, { Circle } from 'react-native-svg';
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
+import { AppAlert } from '../../../components/organisms/AppAlert/AppAlert';
+import { memo, useCallback, useEffect, useState } from 'react';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   Calculator,
-  ChevronRight,
+  ChartNoAxesColumn,
   History,
-  LayoutList,
-  PieChart,
+  Layers,
   Plus,
+  ChevronDown,
+  PencilLine,
+  CircleHelp,
 } from 'lucide-react-native';
-import {
-  deriveCycle,
-  formatInrPaise,
-  paymentsForCycle,
-  pickActiveCycle,
-} from '../../../features/zakat';
-import { useZakatStore } from '../../../store/zakatStore';
+import Svg, {
+  Circle,
+  Defs,
+  LinearGradient,
+  Path,
+  Stop,
+} from 'react-native-svg';
 import { useAuthStore } from '../../../store/authStore';
-import { pullAndMergeZakat, setZakatSyncUser } from '../../../services/firebase/zakatCloudSync';
-import type { ToolsStackParamList } from '../../../navigation/types';
-import { radius } from '../../../theme/radius';
-import { spacing } from '../../../theme/spacing';
-import { fontFamilies } from '../../../theme/typography';
-import { useThemePalette } from '../../../theme/useThemePalette';
+import {
+  pullAndMergeZakat,
+  setZakatSyncUser,
+} from '../../../services/firebase/zakatCloudSync';
+import {
+  formatInrPaise,
+  prettyDate,
+  hasZakatTarget,
+} from '../../../features/zakat';
+import { MotionPressable } from '../../../components/atoms/MotionPressable';
+import {
+  Page,
+  Button,
+  Heading,
+  Label,
+  LinkRow,
+  PaymentRow,
+  Money,
+  Meter,
+  useNav,
+  useLedger,
+  z,
+  sky,
+} from './ZakatUI';
 
-type Nav = NativeStackNavigationProp<ToolsStackParamList, 'ZakatHome'>;
-
-function Ring({ progress, color, track }: { progress: number; color: string; track: string }) {
-  const size = 100;
-  const sw = 8;
-  const r = (size - sw) / 2;
-  const c = 2 * Math.PI * r;
-  const dash = c * Math.min(1, Math.max(0, progress));
+const Illustration = memo(function Coins() {
   return (
-    <Svg width={size} height={size} style={{ transform: [{ rotate: '-90deg' }] }}>
-      <Circle cx={size / 2} cy={size / 2} r={r} stroke={track} strokeWidth={sw} fill="none" />
-      <Circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        stroke={color}
-        strokeWidth={sw}
+    <Svg width={122} height={124} viewBox="0 0 144 146">
+      <Defs>
+        <LinearGradient id="brass" x1="0%" y1="0%" x2="85%" y2="90%">
+          <Stop stopColor="#FFF2C7" />
+          <Stop offset="0.55" stopColor="#FAC36B" />
+          <Stop offset="1" stopColor="#BD7835" />
+        </LinearGradient>
+        <LinearGradient id="shade" x1="0%" y1="0%" x2="0%" y2="100%">
+          <Stop stopColor="#296968" />
+          <Stop offset="1" stopColor="#08313A" />
+        </LinearGradient>
+      </Defs>
+      <Path
+        d="M12 125V66Q12 42 43 26Q62 16 72 3Q82 16 101 26Q132 42 132 66V125"
+        stroke="#D4B276"
+        strokeWidth={1.4}
         fill="none"
-        strokeDasharray={`${dash} ${c}`}
-        strokeLinecap="round"
+      />
+      <Path
+        d="M18 126V66Q18 45 45 31Q62 23 72 12Q82 23 99 31Q126 45 126 66V126"
+        fill="url(#shade)"
+        strokeDasharray="1 4"
+        stroke="#FFDC95"
+      />
+      <Path
+        d="M35 52l2 6 5 2-5 2-2 6-2-6-5-2 5-2ZM107 43l2 6 5 2-5 2-2 6-2-6-5-2 5-2ZM63 28l1 4 4 1-4 1-1 4-1-4-4-1 4-1Z"
+        fill="#FFE0A0"
+      />
+      <Path
+        d="M20 113Q-3 86 6 75Q35 87 36 116ZM116 120Q109 85 141 71Q141 103 116 120"
+        fill="#4F9881"
+      />
+      <Path
+        d="M13 116Q42 149 130 127Q143 124 126 117Q70 107 13 116"
+        fill="#031C26"
+      />
+      <Path
+        d="M34 97h72v28H34ZM21 110H65V130H21Z"
+        fill="url(#brass)"
+        stroke="#EAA853"
+        strokeWidth={2}
+      />
+      <Path
+        d="M34 104H105M34 111H105M34 118H105M21 117H65M21 124H65"
+        stroke="#965123"
+        strokeWidth={2}
+      />
+      <Circle
+        cx={73}
+        cy={78}
+        r={33}
+        fill="url(#brass)"
+        stroke="#FFF0B2"
+        strokeWidth={2}
+      />
+      <Circle
+        cx={73}
+        cy={78}
+        r={27}
+        fill="none"
+        stroke="#B97430"
+        strokeWidth={1.5}
+      />
+      <Path
+        d="M73 56L80 62H89V71L95 78L89 85V94H80L73 100L66 94H57V85L51 78L57 71V62H66Z"
+        fill="#9A5525"
+      />
+      <Path
+        d="M73 63L77 74L87 78L77 82L73 93L69 82L59 78L69 74Z"
+        fill="#FFE3A5"
+      />
+      <Circle
+        cx={109}
+        cy={111}
+        r={21}
+        fill="url(#brass)"
+        stroke="#FFDB9A"
+        strokeWidth={2}
+      />
+      <Circle cx={109} cy={111} r={16} stroke="#AD672B" fill="none" />
+      <Path
+        d="M109 100L112 108L120 111L112 114L109 122L106 114L98 111L106 108Z"
+        fill="#A15F2C"
       />
     </Svg>
   );
-}
+});
 
 export function ZakatDashboardScreen() {
-  const navigation = useNavigation<Nav>();
-  const { colors: c } = useThemePalette();
+  const nav = useNav();
+  const { cycle, payments, balance } = useLedger();
+  const reduced = useReducedMotion();
+  const [settled, setSettled] = useState(reduced);
+  useEffect(() => {
+    if (reduced) return;
+    const fallback = setTimeout(() => setSettled(true), 450);
+    const off = nav.addListener('transitionEnd', ({ data }) => {
+      if (!data.closing) {
+        clearTimeout(fallback);
+        setSettled(true);
+      }
+    });
+    return () => {
+      off();
+      clearTimeout(fallback);
+    };
+  }, [nav, reduced]);
   const uid = useAuthStore(s => s.firebaseUser?.uid ?? null);
-
-  const cyclesById = useZakatStore(s => s.cyclesById);
-  const cycleIds = useZakatStore(s => s.cycleIds);
-  const activeCycleId = useZakatStore(s => s.activeCycleId);
-  const paymentsById = useZakatStore(s => s.paymentsById);
-  const ensureDefaultCycle = useZakatStore(s => s.ensureDefaultCycle);
-
+  const { width, fontScale } = useWindowDimensions();
   useFocusEffect(
     useCallback(() => {
       setZakatSyncUser(uid);
-      ensureDefaultCycle();
-      if (uid) void pullAndMergeZakat(uid);
-    }, [uid, ensureDefaultCycle]),
+      if (!uid || !settled) return;
+      const task = requestIdleCallback(
+        () => {
+          pullAndMergeZakat(uid);
+        },
+        { timeout: 1200 },
+      );
+      return () => cancelIdleCallback(task);
+    }, [uid, settled]),
   );
-
-  const active = useMemo(
-    () => pickActiveCycle(cyclesById, cycleIds, activeCycleId),
-    [cyclesById, cycleIds, activeCycleId],
-  );
-
-  const plist = useMemo(
-    () => (active ? paymentsForCycle(paymentsById, active.id) : []),
-    [active, paymentsById],
-  );
-
-  const derived = useMemo(
-    () => (active ? deriveCycle(active, plist) : null),
-    [active, plist],
-  );
-
+  const manage = () => nav.navigate('ZakatCycleManage');
+  const params = { cycleId: cycle?.id };
+  const calculator = () => nav.navigate('ZakatCalculator', params);
+  const edit = () => nav.navigate('ZakatCycleEdit', params);
+  const add = () => nav.navigate('ZakatAddPayment', params);
+  const history = () => nav.navigate('ZakatPaymentHistory', params);
+  const hasTarget = cycle && hasZakatTarget(cycle);
+  const due = !!balance?.remainingPaise;
+  const extra = !!balance?.overpayPaise;
+  const value =
+    balance &&
+    (extra
+      ? balance.overpayPaise
+      : hasTarget
+      ? balance.remainingPaise
+      : balance.paidPaise);
+  const showArt = width / fontScale >= 345 && (!value || value < 1e9);
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: c.surface }]} edges={['bottom']}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <Text style={[styles.title, { color: c.primary }]}>{active?.label ?? 'Zakat'}</Text>
-        {active ? (
-          <Text style={[styles.sub, { color: c.onSurfaceVariant }]}>
-            {active.archived ? 'Archived cycle' : 'Active cycle'}
-          </Text>
-        ) : null}
-
-        <Pressable
-          onPress={() => navigation.navigate('ZakatCycleManage')}
-          style={[styles.cycleCard, { backgroundColor: c.surfaceContainerLow }]}>
-          <View style={styles.cycleCardTextContainer}>
-            <Text style={[styles.cycleCardTitle, { color: c.onSurface }]}>Zakat cycle</Text>
-            <Text style={[styles.cycleCardHint, { color: c.onSurfaceVariant }]}>
-              Switch year / manage cycles
-            </Text>
-          </View>
-          <ChevronRight size={20} color={c.onSurfaceVariant} style={styles.cycleChevron} />
-        </Pressable>
-
-        {derived && active ? (
-          <View style={[styles.hero, { backgroundColor: c.surfaceContainerLowest }]}>
-            <View style={styles.ringCol}>
-              <Ring
-                progress={derived.progress01}
-                color={c.primary}
-                track={c.surfaceContainerHighest}
-              />
-              <Text style={[styles.pct, { color: c.primary }]}>
-                {Math.round(derived.progress01 * 100)}%
-              </Text>
+    <Page
+      title="Zakat"
+      action={
+        <MotionPressable
+          accessibilityLabel="How Zakat tracking works"
+          style={z.hit}
+          onPress={() =>
+            AppAlert.show(
+              'Tracking Zakat',
+              'Choose a cycle for each assessment. Enter your target or estimate it in the calculator. Record payments you have already made.\n\nExtra payments stay in that cycle. You can review archived cycles in Manage cycles.',
+              undefined,
+              { variant: 'info' },
+            )
+          }
+        >
+          <CircleHelp size={22} color={sky.accent} />
+        </MotionPressable>
+      }
+      hero={
+        <>
+          {cycle && (
+            <MotionPressable
+              style={s.switch}
+              onPress={manage}
+              accessibilityLabel={'Switch cycle, ' + cycle.label}
+            >
+              <Text style={z.kicker}>{cycle.label}</Text>
+              <ChevronDown color={sky.accent} size={18} />
+            </MotionPressable>
+          )}
+          <View style={s.lead}>
+            <View style={[z.flex, z.tight]}>
+              {cycle && balance ? (
+                <>
+                  <Text style={z.detail}>
+                    {extra
+                      ? 'Above target'
+                      : !hasTarget
+                      ? 'Paid so far'
+                      : due
+                      ? 'Left to pay'
+                      : 'Remaining'}
+                  </Text>
+                  <Money hero amount={value} />
+                  <Text style={z.kicker}>
+                    {!hasTarget
+                      ? 'Set a target to track your balance'
+                      : extra
+                      ? 'Above your recorded amount'
+                      : due
+                      ? Math.floor(balance.progress01 * 100) + '% paid'
+                      : balance.totalPaise
+                      ? 'Paid in full'
+                      : 'No amount due'}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={z.title}>Start your Zakat</Text>
+                  <Text style={z.detail}>
+                    Set an amount and keep each year’s payments together.
+                  </Text>
+                </>
+              )}
             </View>
-            <View style={styles.stats}>
-              <Row label="Due (total)" value={formatInrPaise(derived.totalPaise)} c={c} />
-              <Row label="Paid" value={formatInrPaise(derived.paidPaise)} c={c} />
-              <Row label="Remaining" value={formatInrPaise(derived.remainingPaise)} c={c} />
-              {derived.overpayPaise > 0 ? (
-                <Row
-                  label="Overpaid"
-                  value={formatInrPaise(derived.overpayPaise)}
-                  c={c}
-                  accent={c.secondary}
-                />
-              ) : null}
-            </View>
+            {showArt && (
+              <View style={s.art} pointerEvents="none">
+                {settled && (
+                  <Animated.View
+                    entering={reduced ? undefined : FadeIn.duration(190)}
+                  >
+                    <Illustration />
+                  </Animated.View>
+                )}
+              </View>
+            )}
           </View>
+          {balance && hasTarget && (
+            <>
+              {balance.totalPaise > 0 && (
+                <Meter dark fraction={balance.progress01} />
+              )}
+              <View style={z.line}>
+                <Text style={z.detail}>
+                  Paid {formatInrPaise(balance.paidPaise)}
+                </Text>
+                <Text style={z.detail}>
+                  Target {formatInrPaise(balance.totalPaise)}
+                </Text>
+              </View>
+            </>
+          )}
+        </>
+      }
+    >
+      <Button
+        label={
+          cycle && (hasTarget || payments.length)
+            ? 'Record payment'
+            : 'Calculate Zakat'
+        }
+        icon={cycle && (hasTarget || payments.length) ? Plus : Calculator}
+        onPress={cycle && (hasTarget || payments.length) ? add : calculator}
+      />
+      <View>
+        {cycle && (hasTarget || payments.length > 0) ? (
+          <LinkRow
+            title="Calculator"
+            detail="Review your wealth and estimate"
+            onPress={calculator}
+            icon={Calculator}
+            gold
+          />
         ) : null}
-
-        <View style={styles.actions}>
-          <Pressable
-            onPress={() => navigation.navigate('ZakatAddPayment', { cycleId: active?.id })}
-            style={[styles.primaryBtn, { backgroundColor: c.primaryContainer }]}>
-            <Plus size={22} color={c.onPrimary} strokeWidth={2.25} />
-            <Text style={[styles.primaryBtnText, { color: c.onPrimary }]}>Add payment</Text>
-          </Pressable>
-
-          <View style={styles.row2}>
-            <MiniTile
-              icon={<Calculator size={20} color={c.primary} />}
-              label="Calculator"
-              onPress={() => navigation.navigate('ZakatCalculator')}
-              c={c}
+        <LinkRow
+          title={cycle ? 'Cycle details' : 'Enter an amount manually'}
+          detail={
+            cycle
+              ? 'Started ' +
+                prettyDate(cycle.startDateIso) +
+                ' · Edit amount or dates'
+              : 'Create a cycle with your own target'
+          }
+          icon={PencilLine}
+          onPress={edit}
+        />
+        {cycle && !hasTarget && !payments.length && (
+          <LinkRow
+            title="Record a payment"
+            detail="You can set a target later"
+            icon={Plus}
+            onPress={add}
+          />
+        )}
+        {cycle && (
+          <>
+            <LinkRow
+              title="Payment history"
+              detail={
+                payments.length === 1
+                  ? '1 payment'
+                  : payments.length + ' payments'
+              }
+              icon={History}
+              onPress={history}
             />
-            <MiniTile
-              icon={<History size={20} color={c.primary} />}
-              label="History"
-              onPress={() => navigation.navigate('ZakatPaymentHistory', { cycleId: active?.id })}
-              c={c}
+            <LinkRow
+              title="Insights"
+              detail="By category and month"
+              icon={ChartNoAxesColumn}
+              onPress={() => nav.navigate('ZakatInsights', params)}
             />
-          </View>
-          <View style={styles.row2}>
-            <MiniTile
-              icon={<PieChart size={20} color={c.secondary} />}
-              label="Insights"
-              onPress={() => navigation.navigate('ZakatInsights', { cycleId: active?.id })}
-              c={c}
-            />
-            <MiniTile
-              icon={<LayoutList size={20} color={c.secondary} />}
-              label="Cycles"
-              onPress={() => navigation.navigate('ZakatCycleManage')}
-              c={c}
-            />
-          </View>
+          </>
+        )}
+        <LinkRow
+          title="Manage cycles"
+          detail="Switch, create or review archived cycles"
+          icon={Layers}
+          onPress={manage}
+        />
+      </View>
+      {!!payments.length && (
+        <View>
+          <Heading>Recent payments</Heading>
+          {payments.slice(0, 3).map(payment => (
+            <PaymentRow key={payment.id} payment={payment} />
+          ))}
         </View>
-
-        <Text style={[styles.disclaimer, { color: c.onSurfaceVariant }]}>
-          All amounts in Indian Rupees (₹). Estimates are not a fatwa — consult a scholar for nisāb,
-          debts, and gold/silver rules. Fix a wrong due amount under Cycles (edit due) or use the
-          calculator; edit individual payments from History.
-        </Text>
-      </ScrollView>
-    </SafeAreaView>
+      )}
+      <Label muted>
+        Payments are records only. Sazda does not transfer money.
+      </Label>
+    </Page>
   );
 }
-
-function Row({
-  label,
-  value,
-  c,
-  accent,
-}: {
-  label: string;
-  value: string;
-  c: ReturnType<typeof useThemePalette>['colors'];
-  accent?: string;
-}) {
-  return (
-    <View style={styles.statRow}>
-      <Text style={[styles.statLabel, { color: c.onSurfaceVariant }]}>{label}</Text>
-      <Text style={[styles.statValue, { color: accent ?? c.primary }]}>{value}</Text>
-    </View>
-  );
-}
-
-function MiniTile({
-  icon,
-  label,
-  onPress,
-  c,
-}: {
-  icon: ReactNode;
-  label: string;
-  onPress: () => void;
-  c: ReturnType<typeof useThemePalette>['colors'];
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.miniTile,
-        { backgroundColor: c.surfaceContainerLow, borderColor: 'rgba(0,53,39,0.08)' },
-        pressed && { opacity: 0.92 },
-      ]}>
-      {icon}
-      <Text style={[styles.miniLabel, { color: c.onSurface }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  scroll: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.x3xl,
-    gap: spacing.md,
-  },
-  title: {
-    fontFamily: fontFamilies.headline,
-    fontSize: 28,
-    fontWeight: '800',
-    marginTop: spacing.xs,
-  },
-  sub: { fontSize: 13, fontWeight: '600', marginTop: 4 },
-  cycleCard: {
-    borderRadius: radius.md,
-    padding: spacing.lg,
-    marginTop: spacing.sm,
+const s = StyleSheet.create({
+  art: { width: 122, height: 124 },
+  switch: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    alignSelf: 'flex-start',
+    borderRadius: 24,
+    minHeight: 44,
+    gap: 9,
+    paddingHorizontal: 15,
+    backgroundColor: sky.surface,
+    borderColor: sky.line,
+    borderWidth: 1,
   },
-  cycleCardTextContainer: {
-    flex: 1,
-    minWidth: 0,
-    paddingRight: spacing.md,
-  },
-  cycleCardTitle: { fontSize: 16, fontWeight: '800' },
-  cycleCardHint: { fontSize: 12, marginTop: 4 },
-  cycleChevron: {},
-  hero: {
-    flexDirection: 'row',
-    borderRadius: radius.md,
-    padding: spacing.lg,
-    gap: spacing.lg,
-    marginTop: spacing.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(0,53,39,0.06)',
-  },
-  ringCol: { alignItems: 'center', justifyContent: 'center' },
-  pct: { marginTop: 6, fontSize: 16, fontWeight: '800' },
-  stats: { flex: 1, gap: spacing.sm, justifyContent: 'center' },
-  statRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  statLabel: { fontSize: 13, fontWeight: '600' },
-  statValue: { fontSize: 15, fontWeight: '800' },
-  actions: { gap: spacing.md, marginTop: spacing.md },
-  primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    minHeight: 52,
-    borderRadius: radius.full,
-  },
-  primaryBtnText: { fontSize: 16, fontWeight: '800' },
-  row2: { flexDirection: 'row', gap: spacing.sm },
-  miniTile: {
-    flex: 1,
-    minHeight: 88,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    gap: spacing.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    justifyContent: 'center',
-  },
-  miniLabel: { fontSize: 14, fontWeight: '700' },
-  disclaimer: { fontSize: 12, lineHeight: 18, marginTop: spacing.lg },
+  lead: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 116 },
 });

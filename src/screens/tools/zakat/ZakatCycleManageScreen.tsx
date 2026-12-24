@@ -1,326 +1,402 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { FlatList, Text, View } from 'react-native';
+import { type RouteProp, useRoute } from '@react-navigation/native';
 import {
-  FlatList,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { TrueSheet } from '@lodev09/react-native-true-sheet';
-import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { TextInput } from '../../../components/atoms/TextInput/TextInput';
-import { useTrueSheetOpenSync } from '../../../hooks/useTrueSheetOpenSync';
-import {
-  formatInrPaise,
-  orderedCycles,
-  parseRupeesInput,
-  rupeesToPaise,
-  validateCycleTotalPaise,
-} from '../../../features/zakat';
-import type { ZakatCycle } from '../../../features/zakat/types';
-import type { ToolsStackParamList } from '../../../navigation/types';
+  Archive,
+  ArchiveRestore,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react-native';
 import { useZakatStore } from '../../../store/zakatStore';
 import { useAuthStore } from '../../../store/authStore';
-import { radius } from '../../../theme/radius';
-import { spacing } from '../../../theme/spacing';
-import { fontFamilies } from '../../../theme/typography';
-import { useThemePalette } from '../../../theme/useThemePalette';
 import { AppAlert } from '../../../components/organisms/AppAlert/AppAlert';
-
-type Nav = NativeStackNavigationProp<ToolsStackParamList, 'ZakatCycleManage'>;
-
-const SHEET_NAME = 'zakat-cycle-due-edit';
+import {
+  cycleError,
+  hasZakatTarget,
+  cycleOverview,
+  suggestCycleName,
+  formatInrPaise,
+  localDate,
+  orderedCycles,
+  paiseInput,
+  parsePaise,
+  prettyDate,
+} from '../../../features/zakat';
+import type { ToolsStackParamList } from '../../../navigation/types';
+import {
+  Button,
+  Choice,
+  Field,
+  Heading,
+  Label,
+  Missing,
+  Page,
+  z,
+  useActiveCycle,
+  useHomeTheme,
+  useNav,
+} from './ZakatUI';
+import { DateField } from './DateField';
 
 export function ZakatCycleManageScreen() {
-  const navigation = useNavigation<Nav>();
-  const { colors: c } = useThemePalette();
-  const uid = useAuthStore(s => s.firebaseUser?.uid ?? null);
-
-  const cyclesById = useZakatStore(s => s.cyclesById);
-  const cycleIds = useZakatStore(s => s.cycleIds);
-  const activeCycleId = useZakatStore(s => s.activeCycleId);
-  const createCycle = useZakatStore(s => s.createCycle);
-  const setActiveCycle = useZakatStore(s => s.setActiveCycle);
-  const updateCycle = useZakatStore(s => s.updateCycle);
-  const deleteCycle = useZakatStore(s => s.deleteCycle);
-
-  const [showNew, setShowNew] = useState(false);
-  const [label, setLabel] = useState('');
-  const [yearStr, setYearStr] = useState(String(new Date().getFullYear()));
-  const [startIso, setStartIso] = useState(new Date().toISOString().slice(0, 10));
-
-  const [editingDue, setEditingDue] = useState<ZakatCycle | null>(null);
-  const [editDueTotal, setEditDueTotal] = useState('');
-  const [editDueWealth, setEditDueWealth] = useState('');
-
-  const dueSheetRef = useRef<TrueSheet>(null);
-  const closeDueSheet = useCallback(() => setEditingDue(null), []);
-  const onDueSheetDidDismiss = useTrueSheetOpenSync(dueSheetRef, !!editingDue, closeDueSheet);
-
-  const list = useMemo(() => orderedCycles(cyclesById, cycleIds), [cyclesById, cycleIds]);
-
-  const openEditDue = useCallback((item: ZakatCycle) => {
-    setEditingDue(item);
-    setEditDueTotal((item.totalZakatPaise / 100).toFixed(0));
-    setEditDueWealth(
-      item.zakatableWealthPaise != null ? (item.zakatableWealthPaise / 100).toFixed(0) : '',
-    );
-  }, []);
-
-  const saveEditDue = () => {
-    if (!editingDue) return;
-    const rupees = parseRupeesInput(editDueTotal);
-    if (rupees == null) {
-      AppAlert.show('Due amount', 'Enter a valid total zakat due in ₹.', undefined, { variant: 'info' });
-      return;
-    }
-    const totalPaise = rupeesToPaise(rupees);
-    const v = validateCycleTotalPaise(totalPaise);
-    if (v) {
-      AppAlert.show('Due amount', v, undefined, { variant: 'info' });
-      return;
-    }
-    let zakatableWealthPaise: number | null;
-    const wRaw = editDueWealth.trim();
-    if (!wRaw) {
-      zakatableWealthPaise = null;
-    } else {
-      const w = parseRupeesInput(editDueWealth);
-      if (w == null) {
-        AppAlert.show('Wealth', 'Enter a valid zakatable wealth in ₹, or leave blank.', undefined, { variant: 'info' });
-        return;
-      }
-      zakatableWealthPaise = rupeesToPaise(w);
-    }
-    updateCycle(editingDue.id, { totalZakatPaise: totalPaise, zakatableWealthPaise });
-    setEditingDue(null);
-  };
-
-  const submitNew = () => {
-    const y = Number.parseInt(yearStr, 10);
-    if (!Number.isFinite(y)) {
-      AppAlert.show('Year', 'Enter a valid year.', undefined, { variant: 'info' });
-      return;
-    }
-    createCycle({
-      label: label.trim() || `Zakat ${y}`,
-      year: y,
-      startDateIso: startIso,
-      endDateIso: null,
-      totalZakatPaise: 0,
-      notes: '',
-    });
-    setShowNew(false);
-    setLabel('');
-    navigation.navigate('ZakatHome');
-  };
-
-  const toggleArchive = (item: ZakatCycle) => {
-    updateCycle(item.id, { archived: !item.archived });
-  };
-
-  const removeCycle = (item: ZakatCycle) => {
-    AppAlert.show(
-      'Delete cycle?',
-      'Deletes this cycle and all its payments from this device and cloud.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => void deleteCycle(item.id, uid) },
-      ],
-      { variant: 'destructive' }
-    );
-  };
-
+  const nav = useNav();
+  const c = useHomeTheme();
+  const active = useActiveCycle();
+  const [archived, setArchived] = useState(false);
+  const cycles = useZakatStore(s => s.cyclesById);
+  const ids = useZakatStore(s => s.cycleIds);
+  const payments = useZakatStore(s => s.paymentsById);
+  const all = useMemo(() => orderedCycles(cycles, ids), [cycles, ids]);
+  const { totals, remaining, unset } = useMemo(
+    () => cycleOverview(all, payments),
+    [all, payments],
+  );
+  const list = all.filter(cycle => !!cycle.archived === archived);
   return (
-    <>
-    <SafeAreaView style={[styles.safe, { backgroundColor: c.surface }]} edges={['bottom']}>
-      <Text style={[styles.title, { color: c.primary }]}>Zakat cycles</Text>
-      <Text style={[styles.sub, { color: c.onSurfaceVariant }]}>
-        Each year (or period) has its own due total and payments. Tap a row to set active; use Edit due
-        to fix a wrong obligation (payments are unchanged).
-      </Text>
-
-      <Pressable
-        onPress={() => setShowNew(!showNew)}
-        style={[styles.newBtn, { backgroundColor: c.secondaryContainer }]}>
-        <Text style={[styles.newBtnText, { color: c.onSecondaryContainer }]}>
-          {showNew ? 'Cancel' : '+ New cycle'}
-        </Text>
-      </Pressable>
-
-      {showNew ? (
-        <View style={[styles.form, { backgroundColor: c.surfaceContainerLow }]}>
-          <Text style={[styles.label, { color: c.onSurfaceVariant }]}>Label</Text>
-          <TextInput value={label} onChangeText={setLabel} placeholder="Ramadan 2026" />
-          <Text style={[styles.label, { color: c.onSurfaceVariant }]}>Year</Text>
-          <TextInput value={yearStr} onChangeText={setYearStr} keyboardType="number-pad" />
-          <Text style={[styles.label, { color: c.onSurfaceVariant }]}>Start date</Text>
-          <TextInput value={startIso} onChangeText={setStartIso} placeholder="YYYY-MM-DD" />
-          <Pressable
-            onPress={submitNew}
-            style={[styles.createBtn, { backgroundColor: c.primaryContainer }]}>
-            <Text style={[styles.createBtnText, { color: c.onPrimary }]}>Create</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
+    <Page list title="Zakat cycles">
       <FlatList
         data={list}
         keyExtractor={item => item.id}
-        contentContainerStyle={styles.list}
+        initialNumToRender={5}
+        windowSize={5}
+        contentContainerStyle={[z.column, z.body, z.scroll, z.listTop]}
+        ListHeaderComponent={
+          <View style={z.group}>
+            <View style={z.line}>
+              <Heading>Choose a cycle</Heading>
+            </View>
+            {!archived && list.length > 1 ? (
+              <View style={z.tight}>
+                <Label accent>
+                  {formatInrPaise(remaining)} left across open targets
+                </Label>
+                <Label muted>
+                  {unset
+                    ? unset +
+                      (unset === 1 ? ' cycle has' : ' cycles have') +
+                      ' no target. '
+                    : ''}
+                  Extra payments stay in their own cycle.
+                </Label>
+              </View>
+            ) : (
+              <Label muted>
+                {archived
+                  ? 'Archived records are read-only until restored.'
+                  : 'Each cycle keeps its own target and payments.'}
+              </Label>
+            )}
+            <Button
+              label="New cycle"
+              icon={Plus}
+              onPress={() => nav.navigate('ZakatCycleEdit')}
+            />
+            <View style={z.choices}>
+              <Choice
+                label="Open"
+                selected={!archived}
+                onPress={() => setArchived(false)}
+              />
+              <Choice
+                label="Archived"
+                selected={archived}
+                onPress={() => setArchived(true)}
+              />
+            </View>
+          </View>
+        }
+        ListEmptyComponent={
+          <Label muted>
+            {archived
+              ? 'No archived cycles.'
+              : 'No open cycles. Create one or restore a cycle from the archive.'}
+          </Label>
+        }
         renderItem={({ item }) => {
-          const active = item.id === activeCycleId;
+          const selected = active?.id === item.id;
+          const params = { cycleId: item.id };
+          const paid = totals.get(item.id) ?? 0;
           return (
-            <View style={[styles.row, { borderColor: c.outlineVariant }]}>
-              <Pressable
-                style={{ flex: 1, minWidth: 0 }}
-                onPress={() => {
-                  setActiveCycle(item.id);
-                  navigation.navigate('ZakatHome');
-                }}>
-                <Text style={[styles.rowTitle, { color: c.primary }]}>
-                  {item.label} {active ? '· Active' : ''}
-                </Text>
-                <Text style={[styles.rowMeta, { color: c.onSurfaceVariant }]}>
-                  Due {formatInrPaise(item.totalZakatPaise)} · {item.year} ·{' '}
-                  {item.archived ? 'Archived' : 'Open'}
-                </Text>
-              </Pressable>
-              <View style={[styles.actions, { flexShrink: 0 }]}>
-                <Pressable onPress={() => openEditDue(item)} hitSlop={6}>
-                  <Text style={[styles.link, { color: c.primary }]}>Edit due</Text>
-                </Pressable>
-                <Pressable onPress={() => toggleArchive(item)} hitSlop={6}>
-                  <Text style={[styles.link, { color: c.secondary }]}>
-                    {item.archived ? 'Unarchive' : 'Archive'}
-                  </Text>
-                </Pressable>
-                <Pressable onPress={() => removeCycle(item)} hitSlop={6}>
-                  <Text style={[styles.link, { color: c.error }]}>Delete</Text>
-                </Pressable>
+            <View
+              style={[
+                z.card,
+                { backgroundColor: selected ? c.soft : c.surface },
+              ]}
+            >
+              <View style={z.line}>
+                <Heading>{item.label}</Heading>
+                {selected && <Label accent>Selected</Label>}
+              </View>
+              <Label muted>
+                {prettyDate(item.startDateIso)}
+                {item.endDateIso ? ' – ' + prettyDate(item.endDateIso) : ''}
+              </Label>
+              <Label>
+                Paid {formatInrPaise(paid)} ·{' '}
+                {hasZakatTarget(item)
+                  ? 'Target ' + formatInrPaise(item.totalZakatPaise)
+                  : 'No target'}
+              </Label>
+              <View style={z.choices}>
+                {!archived && !selected && (
+                  <Choice
+                    label="Select"
+                    selected
+                    onPress={() => {
+                      useZakatStore.getState().setActiveCycle(item.id);
+                      nav.goBack();
+                    }}
+                  />
+                )}
+                <Choice
+                  label={archived ? 'Details' : 'Edit'}
+                  selected={false}
+                  onPress={() => nav.navigate('ZakatCycleEdit', params)}
+                />
+                <Choice
+                  label="History"
+                  selected={false}
+                  onPress={() => nav.navigate('ZakatPaymentHistory', params)}
+                />
+                <Choice
+                  label="Insights"
+                  selected={false}
+                  onPress={() => nav.navigate('ZakatInsights', params)}
+                />
               </View>
             </View>
           );
         }}
       />
-    </SafeAreaView>
-
-    <TrueSheet
-      ref={dueSheetRef}
-      name={SHEET_NAME}
-      detents={['auto']}
-      cornerRadius={radius.md + 14}
-      backgroundColor={c.surface}
-      dimmed
-      grabber={false}
-      draggable
-      dismissible
-      scrollable
-      scrollableOptions={{ keyboardScrollOffset: 32 }}
-      onDidDismiss={onDueSheetDidDismiss}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-        contentContainerStyle={styles.sheetScroll}
-        showsVerticalScrollIndicator={false}>
-        <View style={[styles.sheetHandle, { backgroundColor: c.surfaceContainerHighest }]} />
-        <Text style={[styles.modalTitle, { color: c.primary }]}>Edit due for cycle</Text>
-        {editingDue ? (
-          <Text style={[styles.modalSub, { color: c.onSurfaceVariant }]}>{editingDue.label}</Text>
-        ) : null}
-        <Text style={[styles.label, { color: c.onSurfaceVariant }]}>Total zakat due (₹)</Text>
-        <TextInput
-          value={editDueTotal}
-          onChangeText={setEditDueTotal}
-          keyboardType="decimal-pad"
-          placeholder="e.g. 25000"
-        />
-        <Text style={[styles.label, { color: c.onSurfaceVariant }]}>
-          Zakatable wealth (₹, optional)
-        </Text>
-        <TextInput
-          value={editDueWealth}
-          onChangeText={setEditDueWealth}
-          keyboardType="decimal-pad"
-          placeholder="Leave blank to clear"
-        />
-        <Text style={[styles.modalHint, { color: c.onSurfaceVariant }]}>
-          Changing the due does not alter recorded payments. Remaining balance updates automatically.
-        </Text>
-        <View style={styles.modalBtns}>
-          <Pressable onPress={() => void dueSheetRef.current?.dismiss()} style={styles.modalBtn}>
-            <Text style={{ color: c.onSurfaceVariant, fontWeight: '700' }}>Cancel</Text>
-          </Pressable>
-          <Pressable
-            onPress={saveEditDue}
-            style={[styles.modalBtn, { backgroundColor: c.primaryContainer }]}>
-            <Text style={{ color: c.onPrimary, fontWeight: '800' }}>Save</Text>
-          </Pressable>
-        </View>
-      </ScrollView>
-    </TrueSheet>
-    </>
+    </Page>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, paddingHorizontal: spacing.lg },
-  title: { fontFamily: fontFamilies.headline, fontSize: 24, fontWeight: '800', marginTop: spacing.sm },
-  sub: { fontSize: 13, lineHeight: 18, marginTop: spacing.xs, marginBottom: spacing.md },
-  newBtn: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.full,
-    marginBottom: spacing.md,
-  },
-  newBtnText: { fontSize: 14, fontWeight: '800' },
-  form: { padding: spacing.lg, borderRadius: radius.md, gap: spacing.sm, marginBottom: spacing.md },
-  label: { fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
-  createBtn: {
-    marginTop: spacing.md,
-    paddingVertical: spacing.md,
-    borderRadius: radius.full,
-    alignItems: 'center',
-  },
-  createBtnText: { fontSize: 16, fontWeight: '800' },
-  list: { paddingBottom: spacing.x3xl, gap: spacing.sm },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  rowTitle: { fontSize: 16, fontWeight: '800' },
-  rowMeta: { fontSize: 12, marginTop: 4 },
-  actions: { gap: spacing.xs, alignItems: 'flex-end', justifyContent: 'center' },
-  link: { fontSize: 13, fontWeight: '700' },
-  sheetScroll: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.x3xl,
-    gap: spacing.sm,
-  },
-  sheetHandle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 5,
-    borderRadius: 3,
-    marginBottom: spacing.md,
-  },
-  modalTitle: { fontSize: 20, fontWeight: '800' },
-  modalSub: { fontSize: 14, fontWeight: '600', marginBottom: spacing.sm },
-  modalHint: { fontSize: 12, lineHeight: 18, marginTop: spacing.sm },
-  modalBtns: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: spacing.md,
-    marginTop: spacing.lg,
-  },
-  modalBtn: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderRadius: radius.full },
-});
+export function ZakatCycleEditScreen() {
+  const nav = useNav();
+  const id =
+    useRoute<RouteProp<ToolsStackParamList, 'ZakatCycleEdit'>>().params
+      ?.cycleId;
+  const cycle = useZakatStore(st => (id ? st.cyclesById[id] : undefined));
+  const original = useRef(cycle).current;
+  const uid = useAuthStore(s => s.firebaseUser?.uid ?? null);
+  const [label, setLabel] = useState(
+    () =>
+      original?.label ?? suggestCycleName(useZakatStore.getState().cyclesById),
+  );
+  const [date, setDate] = useState(original?.startDateIso ?? localDate());
+  const [end, setEnd] = useState(original?.endDateIso ?? '');
+  const [total, setTotal] = useState(
+    original && hasZakatTarget(original)
+      ? paiseInput(original.totalZakatPaise)
+      : '',
+  );
+  const [wealth, setWealth] = useState(
+    original?.zakatableWealthPaise != null
+      ? paiseInput(original.zakatableWealthPaise)
+      : '',
+  );
+  const [note, setNote] = useState(original?.notes ?? '');
+  const saved = useRef(false);
+  const [error, setError] = useState('');
+  const title = id
+    ? cycle?.archived
+      ? 'Archived cycle'
+      : 'Cycle details'
+    : 'New cycle';
+  if (id && !cycle) return <Missing title={title} />;
+  const amount = total.trim() ? parsePaise(total) : 0;
+  const net = wealth.trim() ? parsePaise(wealth) : null;
+  const current = () => {
+    if (saved.current) return false;
+    if (
+      id &&
+      (!original ||
+        original.updatedAtMs !==
+          useZakatStore.getState().cyclesById[id]?.updatedAtMs)
+    ) {
+      AppAlert.show(
+        'Cycle changed',
+        'Reopen this cycle to see the latest version.',
+      );
+      return false;
+    }
+    return true;
+  };
+  function save() {
+    if (!current()) return;
+    if (!label.trim()) return setError('Enter a cycle name.');
+    if (amount === null || (wealth.trim() && net === null))
+      return setError(
+        'Enter valid rupee amounts with up to two decimal places.',
+      );
+    const input = {
+      label: label.trim(),
+      startDateIso: date,
+      endDateIso: end || null,
+      year:
+        original?.startDateIso === date
+          ? original.year
+          : Number(date.slice(0, 4)),
+      totalZakatPaise: amount,
+      zakatableWealthPaise: net,
+      targetSet: !!total.trim(),
+      notes: note.trim(),
+    };
+    const issue = cycleError(input);
+    if (issue) return setError(issue);
+    function commit() {
+      if (!current()) return;
+      const state = useZakatStore.getState();
+      saved.current = true;
+      if (id) {
+        state.updateCycle(id, input);
+        nav.goBack();
+      } else {
+        state.createCycle(input);
+        nav.popTo('ZakatHome');
+      }
+    }
+    if (original && original.totalZakatPaise !== amount) {
+      AppAlert.show(
+        'Change target?',
+        formatInrPaise(original.totalZakatPaise) +
+          ' will change to ' +
+          formatInrPaise(amount) +
+          '. Existing payments stay unchanged.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Save', onPress: commit },
+        ],
+        { variant: 'info' },
+      );
+    } else commit();
+  }
+  function archive() {
+    if (!cycle || !current()) return;
+    const { id: key, archived } = cycle;
+    const state = useZakatStore.getState();
+    state.updateCycle(key, { archived: !archived });
+    if (archived) state.setActiveCycle(key);
+    nav.popTo('ZakatHome');
+  }
+  function remove() {
+    if (!cycle || !current()) return;
+    const key = cycle.id;
+    const count = Object.values(useZakatStore.getState().paymentsById).filter(
+      p => p.cycleId === key,
+    ).length;
+    AppAlert.show(
+      'Delete ' + cycle.label + '?',
+      'This permanently removes the cycle and ' +
+        count +
+        (count === 1 ? ' payment' : ' payments') +
+        '. You cannot undo this.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            if (!current()) return;
+            saved.current = true;
+            useZakatStore.getState().deleteCycle(key, uid);
+            nav.goBack();
+          },
+        },
+      ],
+      { variant: 'destructive' },
+    );
+  }
+  return (
+    <Page
+      title={title}
+      hero={
+        <>
+          <Text style={z.kicker}>
+            {cycle?.label ?? 'Separate records for each year'}
+          </Text>
+          <Text style={z.detail}>
+            {cycle?.archived
+              ? 'Restore to edit or record payments.'
+              : cycle
+              ? 'Change the target without changing past payments.'
+              : 'This cycle will be selected when you save it.'}
+          </Text>
+        </>
+      }
+    >
+      {cycle?.archived ? (
+        <>
+          <Heading>{formatInrPaise(cycle.totalZakatPaise)} target</Heading>
+          <Label>
+            {prettyDate(date)}
+            {end ? ' – ' + prettyDate(end) : ''}
+          </Label>
+          {!!note && <Label muted>{note}</Label>}
+        </>
+      ) : (
+        <>
+          <Field
+            label="Cycle name"
+            value={label}
+            maxLength={64}
+            onChangeText={setLabel}
+          />
+          <Field
+            label="Zakat target"
+            money
+            value={total}
+            onChangeText={setTotal}
+          />
+          <Label muted>
+            Enter the Zakat amount itself. You can leave it blank and use the
+            calculator later.
+          </Label>
+          <DateField label="Start date" value={date} change={setDate} />
+          <DateField
+            label="End date (optional)"
+            optional
+            value={end}
+            change={setEnd}
+          />
+          <Field
+            label="Net wealth for reference (optional)"
+            money
+            value={wealth}
+            onChangeText={setWealth}
+          />
+          <Label muted>
+            Changing this reference does not recalculate the target.
+          </Label>
+          <Field
+            label="Notes (optional)"
+            value={note}
+            onChangeText={setNote}
+            placeholder="Add a reminder"
+            maxLength={500}
+            multiline
+          />
+          {!!error && <Label>{error}</Label>}
+          <Button
+            label={id ? 'Save changes' : 'Create cycle'}
+            icon={id ? Pencil : Plus}
+            onPress={save}
+          />
+        </>
+      )}
+      {cycle && (
+        <>
+          <Button
+            soft
+            icon={cycle.archived ? ArchiveRestore : Archive}
+            label={cycle.archived ? 'Restore and select' : 'Archive cycle'}
+            onPress={archive}
+          />
+          <Button danger icon={Trash2} label="Delete cycle" onPress={remove} />
+        </>
+      )}
+    </Page>
+  );
+}

@@ -1,20 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { SURAH_AYAH_COUNTS } from '../../data/surahAyahCounts';
+import numberedSurahs from '../../data/quran/catalog.json';
 import { fetchAllSurahs, type QuranApiSurah } from '../quranApi';
 import { mmkv } from '../storage';
 
 const catalogKey = 'quran-catalog-v1';
 // A saved chapter must be reachable even after upgrading without connectivity.
-const numberedSurahs: QuranApiSurah[] = SURAH_AYAH_COUNTS.map(
-  (numberOfAyahs, i) => ({
-    number: i + 1,
-    name: '',
-    englishName: `Surah ${i + 1}`,
-    englishNameTranslation: '',
-    numberOfAyahs,
-    revelationType: '',
-  }),
-);
 
 export function cachedCatalog(): QuranApiSurah[] {
   try {

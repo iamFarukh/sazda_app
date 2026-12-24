@@ -1,4 +1,4 @@
-import { StyleSheet, Text } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 import { Circle, CircleCheck, ChevronRight } from 'lucide-react-native';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import {
@@ -94,5 +94,7 @@ const s = StyleSheet.create({
     ...getFontConfig(fontFamilies.body, '700'),
     fontSize: 12,
     flexShrink: 1,
+    includeFontPadding: false,
+    paddingVertical: Platform.OS === 'android' ? 1.6 : 0,
   },
 });

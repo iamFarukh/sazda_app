@@ -47,5 +47,6 @@ const s = StyleSheet.create({
     letterSpacing: -0.35,
     flexShrink: 1,
     color: '#FFFFFF',
+    includeFontPadding: false,
   },
 });

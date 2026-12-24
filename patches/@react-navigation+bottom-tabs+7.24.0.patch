@@ -1,20 +1,22 @@
 diff --git a/node_modules/@react-navigation/bottom-tabs/lib/module/views/BottomTabView.js b/node_modules/@react-navigation/bottom-tabs/lib/module/views/BottomTabView.js
-index 752ba2d..21651bd 100644
+index 752ba2d..89b4f74 100644
 --- a/node_modules/@react-navigation/bottom-tabs/lib/module/views/BottomTabView.js
 +++ b/node_modules/@react-navigation/bottom-tabs/lib/module/views/BottomTabView.js
-@@ -299,11 +299,18 @@ const TabScene = /*#__PURE__*/React.memo(function TabScene({
+@@ -299,11 +299,20 @@ const TabScene = /*#__PURE__*/React.memo(function TabScene({
    const activityState = isFocused ? STATE_ON_TOP // the screen is on top after the transition
    : animationEnabled && isAnimatingRoute ? STATE_TRANSITIONING_OR_BELOW_TOP // screen visible during transition
    : STATE_INACTIVE;
-+  // Attached scenes without a transition stay laid out and are hidden with
-+  // opacity. A zIndex swap makes Fabric on Android detach and reattach the
-+  // scene, and the disabled Screen fallback toggles display: 'none', which
-+  // re-lays out and redraws the whole tab on every switch.
-+  const keepLaidOut = !detachInactiveScreens && !animationEnabled;
++  // Attached scenes stay laid out and are hidden with opacity. A zIndex swap
++  // makes Fabric on Android detach and reattach the scene, and the disabled
++  // Screen fallback toggles display: 'none', which re-lays out and redraws
++  // the whole tab on every switch. Scenes keep route order, so a transition
++  // must not assume the focused scene is on top.
++  const keepLaidOut = !detachInactiveScreens;
++  const visible = isFocused || animationEnabled && isAnimatingRoute;
    return /*#__PURE__*/_jsx(MaybeScreen, {
 -    style: [StyleSheet.absoluteFill, {
 +    style: [StyleSheet.absoluteFill, keepLaidOut ? {
-+      opacity: isFocused ? 1 : 0
++      opacity: visible ? 1 : 0
 +    } : {
        zIndex: isFocused ? 0 : -1
      }],
@@ -24,19 +26,20 @@ index 752ba2d..21651bd 100644
      freezeOnBlur: freezeOnBlur,
      shouldFreeze: activityState === STATE_INACTIVE && !isPreloaded,
 diff --git a/node_modules/@react-navigation/bottom-tabs/src/views/BottomTabView.tsx b/node_modules/@react-navigation/bottom-tabs/src/views/BottomTabView.tsx
-index 8d6e592..702c369 100644
+index 8d6e592..ac548e1 100644
 --- a/node_modules/@react-navigation/bottom-tabs/src/views/BottomTabView.tsx
 +++ b/node_modules/@react-navigation/bottom-tabs/src/views/BottomTabView.tsx
-@@ -414,10 +414,21 @@ const TabScene = React.memo(function TabScene({
+@@ -414,10 +414,23 @@ const TabScene = React.memo(function TabScene({
        ? STATE_TRANSITIONING_OR_BELOW_TOP // screen visible during transition
        : STATE_INACTIVE;
--
-+
-+  // Attached scenes without a transition stay laid out and are hidden with
-+  // opacity. A zIndex swap makes Fabric on Android detach and reattach the
-+  // scene, and the disabled Screen fallback toggles display: 'none', which
-+  // re-lays out and redraws the whole tab on every switch.
-+  const keepLaidOut = !detachInactiveScreens && !animationEnabled;
+ 
++  // Attached scenes stay laid out and are hidden with opacity. A zIndex swap
++  // makes Fabric on Android detach and reattach the scene, and the disabled
++  // Screen fallback toggles display: 'none', which re-lays out and redraws
++  // the whole tab on every switch. Scenes keep route order, so a transition
++  // must not assume the focused scene is on top.
++  const keepLaidOut = !detachInactiveScreens;
++  const visible = isFocused || (animationEnabled && isAnimatingRoute);
 +
    return (
      <MaybeScreen
@@ -45,7 +48,7 @@ index 8d6e592..702c369 100644
 +      style={[
 +        StyleSheet.absoluteFill,
 +        keepLaidOut
-+          ? { opacity: isFocused ? 1 : 0 }
++          ? { opacity: visible ? 1 : 0 }
 +          : { zIndex: isFocused ? 0 : -1 },
 +      ]}
 +      active={keepLaidOut ? STATE_ON_TOP : activityState}

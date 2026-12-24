@@ -15,7 +15,10 @@ jest.mock('react-native-vision-camera', () => ({
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: 'SafeAreaView',
 }));
-jest.mock('lucide-react-native', () => ({}));
+jest.mock('lucide-react-native', () => ({
+  Camera: 'CameraIcon',
+  ArrowLeft: 'ArrowLeft',
+}));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: mockBack }),
   useIsFocused: () => true,
@@ -29,15 +32,14 @@ jest.mock('react-native-reanimated', () => ({
   useAnimatedSensor: () => ({}),
   SensorType: { GRAVITY: 0 },
 }));
-jest.mock('../../src/hooks/useCompassHeadingWhileFocused', () => ({
-  useCompassHeadingWhileFocused: () => ({ heading: null }),
+jest.mock('../../src/screens/tools/QiblaDial', () => ({}));
+jest.mock('../../src/hooks/useQiblaDirection', () => ({
+  useQiblaDirection: jest.fn(),
 }));
 jest.mock('../../src/hooks/usePrayerTimesHome', () => ({
-  usePrayerTimesHome: () => ({ coords: { lat: 1, lon: 2 } }),
+  usePrayerLocation: () => ({ coords: { lat: 1, lon: 2 } }),
 }));
-jest.mock('../../src/theme/useThemePalette', () => ({
-  useThemePalette: () => ({ colors: {} }),
-}));
+jest.mock('../../src/screens/home/homeTheme', () => ({ sanctuary: {} }));
 
 const platform = Platform.OS;
 const previousState = AppState.currentState;

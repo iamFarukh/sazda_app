@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { zustandStorage } from '../services/storage';
 import { scheduleTasbeehCloudSync } from '../services/firebase/tasbeehCloudSync';
 import type { TasbeehRemoteLog } from '../services/firebase/tasbeehFirestore';
+import { DHIKR_BY_ID, type DhikrId } from './tasbeehDhikr';
 
 export type TasbeehPhaseId = 'subhan' | 'hamd' | 'takbir';
 
@@ -51,8 +52,12 @@ type TasbeehState = {
   customTarget: number;
   /** Light haptic on each tap (persisted). */
   hapticsEnabled: boolean;
+  /** Phrase counted in the 100 and custom goals. */
+  dhikr: DhikrId;
 
   setHapticsEnabled: (v: boolean) => void;
+  /** Count one phrase. Leaving the After Salah set switches to 100. */
+  chooseDhikr: (id: DhikrId) => void;
   setGoalMode: (mode: Exclude<TasbeehGoalMode, 'custom'>) => void;
   /** Set custom target, switch to custom mode, reset current progress. */
   applyCustomGoal: (target: number) => void;
@@ -78,9 +83,19 @@ export const useTasbeehStore = create<TasbeehState>()(
       goalMode: 'traditional33',
       customTarget: 33,
       hapticsEnabled: true,
+      dhikr: 'subhan',
       lastUpdatedAt: 0,
 
       setHapticsEnabled: v => set({ hapticsEnabled: v }),
+
+      chooseDhikr: id =>
+        set(state => ({
+          dhikr: DHIKR_BY_ID[id] ? id : 'subhan',
+          goalMode:
+            state.goalMode === 'traditional33' ? 'single100' : state.goalMode,
+          phaseIndex: 0,
+          currentCount: 0,
+        })),
 
       setGoalMode: mode =>
         set({
@@ -112,6 +127,7 @@ export const useTasbeehStore = create<TasbeehState>()(
       getLabel: () => TASBEEH_LABELS[get().getPhase()],
 
       tap: () => {
+        const previousCycles = get().cycles;
         set(state => {
           const mode = state.goalMode;
           let target: number;
@@ -136,6 +152,7 @@ export const useTasbeehStore = create<TasbeehState>()(
                 phaseIndex: 0,
                 currentCount: 0,
                 cycles: state.cycles + 1,
+                lastUpdatedAt: Date.now(),
               };
             }
             return {
@@ -150,7 +167,8 @@ export const useTasbeehStore = create<TasbeehState>()(
             lastUpdatedAt: Date.now(),
           };
         });
-        scheduleTasbeehCloudSync();
+        // Every tap persists locally. Only completed cycles are sent to Firestore.
+        if (get().cycles !== previousCycles) scheduleTasbeehCloudSync();
       },
 
       resetPhase: () => set({ currentCount: 0, lastUpdatedAt: Date.now() }),
@@ -183,6 +201,7 @@ export const useTasbeehStore = create<TasbeehState>()(
         currentCount: s.currentCount,
         cycles: s.cycles,
         hapticsEnabled: s.hapticsEnabled,
+        dhikr: s.dhikr,
         goalMode: s.goalMode,
         customTarget: s.customTarget,
         lastUpdatedAt: s.lastUpdatedAt,

@@ -1,5 +1,10 @@
 import RNFS from 'react-native-fs';
-import { fetchSurahReaderDataWithRetry, type AyahReaderRow } from '../quranApi';
+import {
+  fetchSurahReaderDataWithRetry,
+  fetchSurahTranslation,
+  type AyahReaderRow,
+  type QuranTranslation,
+} from '../quranApi';
 import { getOfflineQuranRoot } from './paths';
 import {
   isSurahFullyOffline,
@@ -11,31 +16,70 @@ import { readSurahPayload } from './surahFile';
 import { persistSurahOnDemandAfterFetch } from './persistOnDemand';
 import { getCachedSurahReader, setCachedSurahReader } from './surahMemoryCache';
 
+const hindiRequests = new Map<number, Promise<Record<number, string>>>();
+
+function getHindiTranslation(surahNumber: number) {
+  const existing = hindiRequests.get(surahNumber);
+  if (existing) return existing;
+  const request = fetchSurahTranslation(surahNumber, 'hi').finally(() => {
+    hindiRequests.delete(surahNumber);
+  });
+  hindiRequests.set(surahNumber, request);
+  return request;
+}
+
+async function includeHindiWhenRequested(
+  surahNumber: number,
+  data: { surah: import('../quranApi').QuranApiSurah; ayahs: AyahReaderRow[] },
+  language: QuranTranslation,
+) {
+  if (language !== 'hi' || data.ayahs.every(a => !!a.translationHindi)) return data;
+  try {
+    const hindi = await getHindiTranslation(surahNumber);
+    const merged = {
+      ...data,
+      ayahs: data.ayahs.map(a => ({
+        ...a,
+        translationHindi: hindi[a.numberInSurah],
+      })),
+    };
+    setCachedSurahReader(surahNumber, merged);
+    void persistSurahOnDemandAfterFetch(surahNumber, merged).catch(() => {});
+    return merged;
+  } catch {
+    // Keep Arabic and English readable when the Hindi edition is unavailable.
+    return data;
+  }
+}
+
 function toFileUri(absPath: string): string {
   if (absPath.startsWith('file://')) return absPath;
   return `file://${absPath}`;
 }
 
-export async function loadSurahReaderDataOfflineFirst(surahNumber: number): Promise<{
+export async function loadSurahReaderDataOfflineFirst(
+  surahNumber: number,
+  language: QuranTranslation = 'en',
+): Promise<{
   surah: import('../quranApi').QuranApiSurah;
   ayahs: AyahReaderRow[];
 }> {
   const mem = getCachedSurahReader(surahNumber);
-  if (mem) return mem;
+  if (mem) return includeHindiWhenRequested(surahNumber, mem, language);
 
   const manifest = await readManifest();
   if (isSurahFullyOffline(manifest, surahNumber)) {
     const local = await readOfflineSurahReaderRows(surahNumber);
     if (local) {
       setCachedSurahReader(surahNumber, local);
-      return local;
+      return includeHindiWhenRequested(surahNumber, local, language);
     }
   }
 
   const fresh = await fetchSurahReaderDataWithRetry(surahNumber, {maxAttempts: 1});
   setCachedSurahReader(surahNumber, fresh);
   void persistSurahOnDemandAfterFetch(surahNumber, fresh).catch(() => {});
-  return fresh;
+  return includeHindiWhenRequested(surahNumber, fresh, language);
 }
 
 export async function readOfflineSurahReaderRows(surahNumber: number): Promise<{
@@ -62,6 +106,7 @@ export async function readOfflineSurahReaderRows(surahNumber: number): Promise<{
       numberInSurah: row.numberInSurah,
       arabic: row.arabic,
       translation: row.translation,
+      translationHindi: row.translationHindi,
       audioUrl,
     });
   }

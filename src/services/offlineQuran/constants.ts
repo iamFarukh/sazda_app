@@ -6,8 +6,8 @@ export const OFFLINE_EDITION_AUDIO = 'ar.alafasy';
 
 export const OFFLINE_QURAN_ROOT_DIR = 'SazdaOfflineQuran';
 
-/** Rough total for UI progress (Arabic + translation + audio URLs JSON; no audio files). */
-export const ESTIMATED_FULL_OFFLINE_BYTES = 14 * 1024 * 1024;
+/** Rough total for UI progress (Arabic + English/Hindi text + streamed audio URLs). */
+export const ESTIMATED_FULL_OFFLINE_BYTES = 18 * 1024 * 1024;
 
 const TOTAL_MUSHAF_AYAHS = 6236;
 

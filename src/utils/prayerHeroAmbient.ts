@@ -15,7 +15,7 @@ const colors = {
 } as const;
 export type LightPeriod = keyof typeof colors;
 type Stop = [number, LightPeriod];
-function mix(a: string, b: string, t: number) {
+export function mix(a: string, b: string, t: number) {
   let result = '#';
   for (const index of [1, 3, 5]) {
     const x = parseInt(a.slice(index, index + 2), 16);
@@ -26,7 +26,7 @@ function mix(a: string, b: string, t: number) {
   }
   return result;
 }
-function minute(time: string) {
+export function minute(time: string) {
   const m = /^(\d{1,2}):(\d{2})/.exec(time);
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return NaN;
   return Number(m[1]) * 60 + Number(m[2]);

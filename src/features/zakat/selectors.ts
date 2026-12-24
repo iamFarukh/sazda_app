@@ -1,3 +1,4 @@
+import { hasZakatTarget } from './derive';
 import type {
   ZakatCycle,
   ZakatInsights,
@@ -11,7 +12,10 @@ export function paymentsForCycle(
 ): ZakatPayment[] {
   return Object.values(paymentsById)
     .filter(p => p.cycleId === cycleId)
-    .sort((a, b) => b.paidAtIso.localeCompare(a.paidAtIso) || b.createdAtMs - a.createdAtMs);
+    .sort(
+      (a, b) =>
+        b.paidAtIso.localeCompare(a.paidAtIso) || b.createdAtMs - a.createdAtMs,
+    );
 }
 
 export function computeInsights(payments: ZakatPayment[]): ZakatInsights {
@@ -53,7 +57,10 @@ export function computeInsights(payments: ZakatPayment[]): ZakatInsights {
   };
 }
 
-export function orderedCycles(cyclesById: Record<string, ZakatCycle>, cycleIds: string[]): ZakatCycle[] {
+export function orderedCycles(
+  cyclesById: Record<string, ZakatCycle>,
+  cycleIds: string[],
+): ZakatCycle[] {
   return cycleIds.map(id => cyclesById[id]).filter(Boolean) as ZakatCycle[];
 }
 
@@ -62,7 +69,42 @@ export function pickActiveCycle(
   cycleIds: string[],
   activeCycleId: string | null,
 ): ZakatCycle | null {
-  if (activeCycleId && cyclesById[activeCycleId]) return cyclesById[activeCycleId];
-  const first = cycleIds[0];
-  return first ? cyclesById[first] ?? null : null;
+  const active = activeCycleId ? cyclesById[activeCycleId] : null;
+  if (active && !active.archived) return active;
+  const id = cycleIds.find(key => cyclesById[key] && !cyclesById[key].archived);
+  return id ? cyclesById[id] : null;
+}
+
+export function suggestCycleName(
+  cycles: Record<string, ZakatCycle>,
+  year = new Date().getFullYear(),
+) {
+  const base = 'Zakat ' + year;
+  const names = new Set(
+    Object.values(cycles).map(c => c.label.trim().toLowerCase()),
+  );
+  let candidate = base;
+  for (let n = 2; names.has(candidate.toLowerCase()); n++)
+    candidate = base + ' (' + n + ')';
+  return candidate;
+}
+
+// Sum positive outstanding balances separately. A surplus in one year
+// must not silently pay down an unrelated obligation in another year.
+export function cycleOverview(
+  cycles: ZakatCycle[],
+  payments: Record<string, ZakatPayment>,
+) {
+  const totals = new Map<string, number>();
+  for (const p of Object.values(payments)) {
+    totals.set(p.cycleId, (totals.get(p.cycleId) ?? 0) + p.amountPaise);
+  }
+  let remaining = 0,
+    unset = 0;
+  for (const c of cycles) {
+    if (c.archived) continue;
+    if (!hasZakatTarget(c)) unset++;
+    else remaining += Math.max(0, c.totalZakatPaise - (totals.get(c.id) ?? 0));
+  }
+  return { remaining, unset, totals };
 }

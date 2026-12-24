@@ -10,6 +10,7 @@ Work in the existing checkout. Start with the latest user request, then read the
 - [Latest handoff and remaining work](references/handoff.md) covers the real phone findings and next investigation.
 - [Screen design and motion](references/design.md) covers each surface, continuity, accessibility and review.
 - [Prayer and Quran correctness](references/domain.md) covers timing, GPS, regional preferences, offline data and boundary tests.
+- [Interaction references from open-ui](references/open-ui.md) covers how to find real app recordings for a pattern and adapt them before designing new motion.
 - [Build, profile and verify](references/performance.md) covers commands, device procedure and performance decisions.
 
 ## How to work

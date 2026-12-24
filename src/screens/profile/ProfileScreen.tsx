@@ -1,580 +1,536 @@
-import { useCallback, useMemo } from 'react';
+import { motion } from '../../theme/motion';
+import { useThemePalette } from '../../theme/useThemePalette';
+import { memo, useCallback, useMemo, useRef, type ComponentRef } from 'react';
 import {
-  Image,
-  Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useQuery } from '@tanstack/react-query';
-import dayjs from 'dayjs';
-import relativeTime from 'dayjs/plugin/relativeTime';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Bookmark,
-  ChevronRight,
-  Moon,
-  Settings,
-  Share2,
-  Sun,
-  BookOpen,
-  HardDriveDownload,
-} from 'lucide-react-native';
-import { TabLandingHeader } from '../../components/organisms/TabLandingHeader';
-import { ReplayOnboardingButton } from '../onboarding/ReplayOnboardingButton';
-import { fetchAllSurahs } from '../../services/quranApi';
-import type { MainTabParamList, ProfileStackParamList } from '../../navigation/types';
-import { useNavigateMainTab } from '../../navigation/useNavigateMainTab';
-import { AppAlert } from '../../components/organisms/AppAlert/AppAlert';
+  useFocusEffect,
+  useNavigation,
+  useScrollToTop,
+  type NavigationProp,
+} from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import Animated, {
+  useSharedValue,
+  useReducedMotion,
+  useAnimatedScrollHandler,
+} from 'react-native-reanimated';
+import dayjs from 'dayjs';
+import { useLocalDay } from '../../hooks/useLocalDay';
+import { HardDriveDownload, MoonStar, Check } from 'lucide-react-native';
+import { FocusedStatusBar } from '../../components/atoms/FocusedStatusBar';
+import { MotionPressable } from '../../components/atoms/MotionPressable';
+import { hero, HeroCopy, TabTitle } from '../../components/organisms/TabHero';
+import type {
+  MainTabParamList,
+  ProfileStackParamList,
+} from '../../navigation/types';
 import { useAuthStore } from '../../store/authStore';
+import { useProfileStore } from '../../store/profileStore';
 import { useTasbeehStore } from '../../store/tasbeehStore';
 import { usePrayerTrackerStore } from '../../store/prayerTrackerStore';
-import { longestFajrStreak } from '../../utils/prayerTrackerStats';
+import { useQuranProgressStore } from '../../store/quranProgressStore';
+import {
+  ensureOfflineQuranIndex,
+  useOfflineQuranDownloadStore,
+} from '../../store/offlineQuranDownloadStore';
 import { pullAndMergePrayer } from '../../services/firebase/prayerTrackerCloudSync';
 import { pullAndMergeTasbeeh } from '../../services/firebase/tasbeehCloudSync';
-import { useProfileStore } from '../../store/profileStore';
-import { useQuranProgressStore } from '../../store/quranProgressStore';
-import { ensureOfflineQuranIndex, useOfflineQuranDownloadStore } from '../../store/offlineQuranDownloadStore';
-import { usePrayerStreak } from '../../hooks/usePrayerStreak';
-import { useThemePalette } from '../../theme/useThemePalette';
-import { radius } from '../../theme/radius';
-import { spacing } from '../../theme/spacing';
-import { fontFamilies } from '../../theme/typography';
+import {
+  computeStreak,
+  countTodayProgress,
+  longestFajrStreak,
+  PRAYERS_PER_DAY,
+} from '../../utils/prayerTrackerStats';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
+import { sanctuary as sky, useHomeTheme } from '../home/homeTheme';
+import { ProfilePortrait } from './ProfilePortrait';
+import { ProfileRow, profileType as textStyle } from './ProfileRow';
+import {
+  AccountSettings,
+  AppearanceSettings,
+  PrayerSettings,
+  QuranSettings,
+} from './ProfileSettings';
 
-dayjs.extend(relativeTime);
+type ProfileNav = NativeStackNavigationProp<
+  ProfileStackParamList,
+  'ProfileMain'
+>;
 
-type ProfileNav = NativeStackNavigationProp<ProfileStackParamList, 'ProfileMain'>;
-
-export function ProfileScreen() {
-  const navigation = useNavigation<ProfileNav>();
-  const goTab = useNavigateMainTab();
-  const { colors: c, scheme } = useThemePalette();
-
-  const displayName = useProfileStore(s => s.displayName);
-  const photoURL = useProfileStore(s => s.photoURL);
-  const tagline = useProfileStore(s => s.tagline);
-  const uid = useAuthStore(s => s.firebaseUser?.uid);
-  const featuredDua = useProfileStore(s => s.featuredDua);
-  const tasbeehCycles = useTasbeehStore(s => s.cycles);
-  const prayerLog = usePrayerTrackerStore(s => s.byDay);
-  const bestFajr = useMemo(() => longestFajrStreak(prayerLog), [prayerLog]);
-
-  const bookmarks = useQuranProgressStore(s => s.bookmarks);
-  const recentSurahs = useQuranProgressStore(s => s.recentSurahs);
-  const streak = usePrayerStreak();
-
-  const offlineJob = useOfflineQuranDownloadStore(s => s.job);
-  const offlineProgress = useOfflineQuranDownloadStore(s => s.progress01);
-  const offlineStorage = useOfflineQuranDownloadStore(s => s.storageBytes);
-  const offlineQueueLen = useOfflineQuranDownloadStore(s => s.queue.length);
-
-  useFocusEffect(
-    useCallback(() => {
-      const idle = requestIdleCallback(ensureOfflineQuranIndex, { timeout: 1200 });
-      if (uid) {
-        void pullAndMergePrayer(uid);
-        void pullAndMergeTasbeeh(uid);
-      }
-      return () => cancelIdleCallback(idle);
-    }, [uid]),
+// Only the download row subscribes to progress, rounded to what is displayed.
+const OfflineRow = memo(function OfflineLibrary() {
+  const nav = useNavigation<ProfileNav>();
+  const job = useOfflineQuranDownloadStore(s => s.job);
+  const saved = useOfflineQuranDownloadStore(s => s.surahsCompleted);
+  const percent = useOfflineQuranDownloadStore(s =>
+    s.job === 'running' ? Math.min(100, Math.round(s.progress01 * 100)) : 0,
   );
-
-  const { data: surahs } = useQuery({
-    queryKey: ['quran', 'surahs'],
-    queryFn: fetchAllSurahs,
-    staleTime: 1000 * 60 * 60 * 24,
-  });
-
-  const surahName = useMemo(() => {
-    const m = new Map<number, string>();
-    surahs?.forEach(s => m.set(s.number, s.englishName));
-    return (n: number) => m.get(n) ?? `Surah ${n}`;
-  }, [surahs]);
-
-  const topBookmark = bookmarks[0];
-  const uniqueRecent = new Set(recentSurahs.map(entry => entry.surahNumber)).size;
-
-  const shareDua = async () => {
-    try {
-      await Share.share({ message: featuredDua });
-    } catch {
-      AppAlert.show('Could not share dua', 'Please try again.');
-    }
-  };
-
-  const offlineSubtitle = useMemo(() => {
-    if (offlineJob === 'running') {
-      return `${Math.round(Math.min(1, offlineProgress) * 100)}% · tap for details`;
-    }
-    if (offlineJob === 'completed') {
-      const mb = offlineStorage / (1024 * 1024);
-      return mb >= 0.1 ? `${mb.toFixed(0)} MB saved · read anywhere` : 'Ready offline';
-    }
-    if (offlineJob === 'paused') {
-      return 'Paused — tap to resume';
-    }
-    if (offlineJob === 'error') {
-      return 'Needs attention — tap to retry';
-    }
-    if (offlineQueueLen > 0) {
-      return `${offlineQueueLen} in queue · pick surahs in Offline Sanctuary`;
-    }
-    return 'Save Arabic and English text. Audio streams online.';
-  }, [offlineJob, offlineProgress, offlineQueueLen, offlineStorage]);
-
-  const openQuranReader = (surahNumber: number, ayahNumber: number) => {
-    const tabNav = navigation.getParent() as NavigationProp<MainTabParamList> | undefined;
-    tabNav?.navigate('QuranTab', {
-      screen: 'SurahReader',
-      params: { surahNumber, ayahNumber },
-    });
-  };
-
-  const initial = displayName.trim().charAt(0).toUpperCase() || '?';
-
+  const mb = useOfflineQuranDownloadStore(s =>
+    s.job === 'completed' ? Math.round(s.storageBytes / 1048576) : 0,
+  );
+  const queued = useOfflineQuranDownloadStore(s => s.queue.length);
+  const detail =
+    job === 'running'
+      ? `Downloading · ${percent}%`
+      : job === 'paused'
+      ? 'Download paused · Resume'
+      : job === 'error'
+      ? 'Download interrupted · Retry'
+      : saved === 114
+      ? `All 114 surahs saved${mb ? ' · ' + mb + ' MB' : ''}`
+      : queued
+      ? `${queued} queued · ${saved} saved`
+      : saved
+      ? `${saved} of 114 surahs downloaded`
+      : 'Arabic and Kanzul Iman included';
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: c.surface }]} edges={['top']}>
-      <View style={styles.headerPad}>
-        <TabLandingHeader
-          rightAccessory={
-            <Pressable
-              onPress={() => navigation.navigate('ProfileSettings')}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel="Settings"
-              style={({ pressed }) => [styles.settingsHit, pressed && { opacity: 0.7 }]}>
-              <Settings size={22} color={c.primary} strokeWidth={2.25} />
-            </Pressable>
-          }
-        />
-      </View>
+    <ProfileRow
+      icon={HardDriveDownload}
+      title="Offline Quran"
+      detail={detail}
+      onPress={() => nav.navigate('OfflineQuran')}
+    />
+  );
+});
 
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}>
-        {/* Hero */}
-        <View style={styles.hero}>
-          <View style={styles.avatarWrap}>
-            <View style={[styles.avatar, { backgroundColor: c.surfaceContainer }]}>
-              {photoURL ? (
-                <Image source={{ uri: photoURL }} style={styles.avatarImage} accessibilityIgnoresInvertColors />
-              ) : (
-                <Text style={[styles.avatarLetter, { color: c.primary }]}>{initial}</Text>
-              )}
-            </View>
-            <View
-              style={[
-                styles.badge,
-                {
-                  backgroundColor: c.secondaryContainer,
-                  borderColor: c.surface,
-                },
-              ]}>
-              <Text style={[styles.badgeText, { color: c.onSecondaryContainer }]}>{uid ? 'Signed in' : 'Guest'}</Text>
-            </View>
-          </View>
-          <Text style={[styles.name, { color: c.primary }]}>{displayName}</Text>
-          <Text style={[styles.tagline, { color: c.onSurfaceVariant }]}>{tagline}</Text>
-          <ReplayOnboardingButton color={c.primary} />
-        </View>
-
-        {/* Stats */}
-        <View style={styles.statsRow}>
-          <View style={[styles.statTile, { backgroundColor: c.surfaceContainerLow }]}>
-            <Text style={[styles.statNum, { color: c.primary }]}>{streak}</Text>
-            <Text style={[styles.statLabel, { color: c.onSurfaceVariant }]}>Day Streak</Text>
-          </View>
-          <View style={[styles.statTile, { backgroundColor: c.primaryContainer }]}>
-            <Text style={[styles.statNum, { color: c.onPrimaryContainer }]}>{bookmarks.length}</Text>
-            <Text style={[styles.statLabel, { color: c.onPrimaryContainer }]}>
-              Bookmarks
-            </Text>
-          </View>
-          <View style={[styles.statTile, { backgroundColor: c.surfaceContainerLow }]}>
-            <Text style={[styles.statNum, { color: c.primary }]}>{tasbeehCycles}</Text>
-            <Text style={[styles.statLabel, { color: c.onSurfaceVariant }]}>Tasbeeh cycles</Text>
-          </View>
-        </View>
-
-        {/* Offline Quran */}
-        <View style={styles.sectionHead}>
-          <Text style={[styles.sectionTitle, { color: c.primary }]}>Offline Quran</Text>
-        </View>
-        <Pressable
-          onPress={() => navigation.navigate('OfflineQuran')}
-          style={({ pressed }) => [
-            styles.activityCard,
-            {
-              backgroundColor: c.surfaceContainerLowest,
-              shadowColor: c.primary,
-            },
-            pressed && { opacity: 0.95 },
-          ]}>
-          <View style={[styles.activityIcon, { backgroundColor: c.primary + '14' }]}>
-            <HardDriveDownload size={22} color={c.primary} strokeWidth={2.25} />
-          </View>
-          <View style={styles.activityTextCol}>
-            <Text style={[styles.activityTitle, { color: c.onSurface }]}>Manage offline library</Text>
-            <Text style={[styles.activitySub, { color: c.onSurfaceVariant }]}>{offlineSubtitle}</Text>
-          </View>
-          <ChevronRight size={22} color={c.onSurfaceVariant} style={{ opacity: 0.35 }} />
-        </Pressable>
-
-        {/* Activity */}
-        <View style={styles.sectionHead}>
-          <Text style={[styles.sectionTitle, { color: c.primary }]}>My Activity</Text>
-          <Pressable onPress={() => goTab('QuranTab')}>
-            <Text style={[styles.sectionLink, { color: c.secondary }]}>View All</Text>
-          </Pressable>
-        </View>
-
-        {topBookmark ? (
-          <Pressable
-            onPress={() => openQuranReader(topBookmark.surahNumber, topBookmark.ayahNumber)}
-            style={({ pressed }) => [
-              styles.activityCard,
-              {
-                backgroundColor: c.surfaceContainerLowest,
-                shadowColor: c.primary,
-              },
-              pressed && { opacity: 0.95 },
-            ]}>
-            <View style={[styles.activityIcon, { backgroundColor: c.primary + '14' }]}>
-              <Bookmark size={22} color={c.primary} strokeWidth={2.25} />
-            </View>
-            <View style={styles.activityTextCol}>
-              <Text style={[styles.activityTitle, { color: c.onSurface }]}>
-                {surahName(topBookmark.surahNumber)} ({topBookmark.ayahNumber})
-              </Text>
-              <Text style={[styles.activitySub, { color: c.onSurfaceVariant }]}>
-                Bookmarked {dayjs(topBookmark.createdAt).fromNow()}
-              </Text>
-            </View>
-            <ChevronRight size={22} color={c.onSurfaceVariant} style={{ opacity: 0.35 }} />
-          </Pressable>
-        ) : (
-          <Pressable
-            onPress={() => goTab('QuranTab')}
-            style={({ pressed }) => [
-              styles.activityCard,
-              {
-                backgroundColor: c.surfaceContainerLowest,
-                shadowColor: c.primary,
-              },
-              pressed && { opacity: 0.95 },
-            ]}>
-            <View style={[styles.activityIcon, { backgroundColor: c.primary + '14' }]}>
-              <BookOpen size={22} color={c.primary} strokeWidth={2.25} />
-            </View>
-            <View style={styles.activityTextCol}>
-              <Text style={[styles.activityTitle, { color: c.onSurface }]}>Open Quran</Text>
-              <Text style={[styles.activitySub, { color: c.onSurfaceVariant }]}>
-                Save a bookmark to see it here
-              </Text>
-            </View>
-            <ChevronRight size={22} color={c.onSurfaceVariant} style={{ opacity: 0.35 }} />
-          </Pressable>
-        )}
-
-        <Pressable
-          onPress={() => goTab('ToolsTab', 'Tasbeeh')}
-          style={({ pressed }) => [
-            styles.activityCard,
-            {
-              backgroundColor: c.surfaceContainerLowest,
-              shadowColor: c.primary,
-            },
-            pressed && { opacity: 0.95 },
-          ]}>
-          <View style={[styles.activityIcon, { backgroundColor: c.secondaryContainer + '33' }]}>
-            <Sun size={22} color={c.secondary} strokeWidth={2.25} />
-          </View>
-          <View style={styles.activityTextCol}>
-            <Text style={[styles.activityTitle, { color: c.onSurface }]}>Sunnah of Dhikr</Text>
-            <Text style={[styles.activitySub, { color: c.onSurfaceVariant }]}>
-              Open Tasbeeh in Tools
-            </Text>
-          </View>
-          <ChevronRight size={22} color={c.onSurfaceVariant} style={{ opacity: 0.35 }} />
-        </Pressable>
-
-        {/* Achievements */}
-        <Text style={[styles.sectionTitleSolo, { color: c.primary }]}>Personal goals</Text>
-        <View style={styles.achieveGrid}>
-          <View style={[styles.achieveCard, { backgroundColor: c.surfaceContainerLow }]}>
-            <View style={[styles.achieveIcon, { backgroundColor: c.surfaceContainerLowest }]}>
-              <Moon size={28} color={c.secondary} strokeWidth={2} />
-            </View>
-            <Text style={[styles.achieveTitle, { color: c.onSurface }]}>Early Bird</Text>
-            <Text style={[styles.achieveSub, { color: c.onSurfaceVariant }]}>
-              {bestFajr >= 30 ? 'Earned · 30 days of Fajr in a row' : `Best Fajr streak · ${bestFajr} of 30 days`}
-            </Text>
-          </View>
-          <View style={[styles.achieveCard, { backgroundColor: c.surfaceContainerLow }]}>
-            <View style={[styles.achieveIcon, { backgroundColor: c.surfaceContainerLowest }]}>
-              <BookOpen size={28} color={c.primary} strokeWidth={2.25} />
-            </View>
-            <Text style={[styles.achieveTitle, { color: c.onSurface }]}>Quran Explorer</Text>
-            <Text style={[styles.achieveSub, { color: c.onSurfaceVariant }]}>
-              {uniqueRecent >= 5 ? 'Earned · Opened 5 surahs' : `Opened ${uniqueRecent} of 5 surahs`}
-            </Text>
-          </View>
-        </View>
-
-        {/* My Duas */}
-        <View style={styles.sectionHead}>
-          <Text style={[styles.sectionTitle, { color: c.primary }]}>Featured dua</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Share featured dua"
-            onPress={shareDua}
-            style={styles.shareAction}>
-            <Share2 size={16} color={c.secondary} />
-            <Text style={[styles.sectionLink, { color: c.secondary }]}>Share</Text>
-          </Pressable>
-        </View>
-        <View style={[styles.duaCard, { backgroundColor: c.surfaceContainerHighest }]}>
-          <Text style={[styles.quoteMark, { color: c.primary }]}>"</Text>
-          <Text
-            style={[
-              styles.duaText,
-              { color: scheme === 'dark' ? c.primary : c.primaryContainer },
-            ]}>
-            {featuredDua}
-          </Text>
-        </View>
-
-        <View style={{ height: spacing.x3xl }} />
-      </ScrollView>
-    </SafeAreaView>
+function Stat({
+  value,
+  label,
+  open,
+}: {
+  value: number;
+  label: string;
+  open: () => void;
+}) {
+  const { width, fontScale } = useWindowDimensions();
+  return (
+    <MotionPressable
+      style={width / fontScale < 325 ? s.statRow : s.stat}
+      onPress={open}
+      accessibilityLabel={`${label}, ${value}`}
+    >
+      <Text style={s.value}>{value}</Text>
+      <Text style={s.statLabel}>{label}</Text>
+    </MotionPressable>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  headerPad: { paddingHorizontal: spacing.lg },
-  settingsHit: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scroll: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-  },
-  hero: { alignItems: 'center', marginBottom: spacing.sm },
-  avatarWrap: { marginBottom: spacing.md },
-  avatar: {
-    width: 128,
-    height: 128,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#003527',
-    shadowOpacity: 0.2,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 8,
-    overflow: 'hidden',
-  },
-  avatarImage: {
-    width: '100%',
-    height: '100%',
-    borderRadius: radius.md,
-  },
-  avatarLetter: {
-    fontFamily: fontFamilies.headline,
-    fontSize: 48,
-    fontWeight: '800',
-  },
-  badge: {
-    position: 'absolute',
-    right: -6,
-    bottom: -4,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.full,
-    borderWidth: 2,
-    shadowColor: '#000',
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
-  },
-  badgeText: {
-    fontFamily: fontFamilies.body,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-    textTransform: 'uppercase',
-  },
-  name: {
-    fontFamily: fontFamilies.headline,
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  tagline: {
-    fontFamily: fontFamilies.body,
-    fontSize: 14,
-    fontWeight: '500',
-    marginTop: 4,
-    opacity: 0.85,
-  },
-  statsRow: {
+function Goal({
+  title,
+  value,
+  target,
+}: {
+  title: string;
+  value: number;
+  target: number;
+}) {
+  const c = useHomeTheme();
+  const complete = value >= target;
+  return (
+    <View
+      style={s.goal}
+      accessible
+      accessibilityLabel={`${title}, ${value} of ${target}${
+        complete ? ', achieved' : ''
+      }`}
+    >
+      <View style={s.between}>
+        <Text style={[textStyle.detail, s.grow, { color: c.ink }]}>
+          {title}
+        </Text>
+        {complete && <Check size={17} color={c.accent} />}
+        <Text style={[textStyle.label, { color: c.accent }]}>
+          {complete ? value : `${value} of ${target}`}
+        </Text>
+      </View>
+      <View style={[s.track, { backgroundColor: c.line }]}>
+        <View
+          style={[
+            s.track,
+            {
+              width: `${Math.min(1, value / target) * 100}%`,
+              backgroundColor: c.accent,
+            },
+          ]}
+        />
+      </View>
+    </View>
+  );
+}
+
+// Only logged prayers contribute. An unmarked day is not a missed day.
+const Week = memo(function PrayerWeek({ today }: { today: string }) {
+  const c = useHomeTheme();
+  const log = usePrayerTrackerStore(st => st.byDay);
+  const days = useMemo(
+    () =>
+      Array.from({ length: 7 }, (_, i) => {
+        const date = dayjs(today).subtract(6 - i, 'day');
+        const key = date.format('YYYY-MM-DD');
+        const { prayed } = countTodayProgress(log[key]);
+        return {
+          key,
+          label: date.format('ddd'),
+          full: date.format('dddd, D MMMM'),
+          prayed,
+        };
+      }),
+    [today, log],
+  );
+  const total = days.reduce((n, day) => n + day.prayed, 0);
+  return (
+    <View style={[s.week, { borderColor: c.line }]}>
+      <View style={s.between}>
+        <Text
+          accessibilityRole="header"
+          style={[textStyle.section, { color: c.ink }]}
+        >
+          Last 7 days
+        </Text>
+        <Text style={[textStyle.label, { color: c.accent }]}>
+          {total} {total === 1 ? 'prayer' : 'prayers'} logged
+        </Text>
+      </View>
+      <View style={s.chart}>
+        {days.map((day, i) => (
+          <View
+            key={day.key}
+            style={s.column}
+            accessible
+            accessibilityLabel={`${day.full}, ${day.prayed} of ${PRAYERS_PER_DAY} prayers logged`}
+          >
+            {Array.from({ length: PRAYERS_PER_DAY }, (_, n) => (
+              <View
+                key={n}
+                style={[
+                  s.mark,
+                  {
+                    backgroundColor:
+                      n >= PRAYERS_PER_DAY - day.prayed ? c.accent : c.line,
+                  },
+                ]}
+              />
+            ))}
+            <Text
+              style={[
+                textStyle.label,
+                s.weekday,
+                { color: i === 6 ? c.accent : c.muted },
+              ]}
+              maxFontSizeMultiplier={1.25}
+            >
+              {day.label}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+});
+
+export function ProfileScreen() {
+  const { solar } = useThemePalette();
+  const nav = useNavigation<ProfileNav>();
+  const tabs = nav.getParent<NavigationProp<MainTabParamList>>();
+  const { top, left, right } = useSafeAreaInsets();
+  const c = useHomeTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const scroll = useSharedValue(0);
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const toTop = useCallback(
+    () => list.current?.scrollTo({ y: 0, animated: !reduced }),
+    [reduced],
+  );
+  const target = useMemo(() => ({ current: { scrollToTop: toTop } }), [toTop]);
+  useScrollToTop(target);
+  const onScroll = useAnimatedScrollHandler(e => {
+    if (!reduced) scroll.value = Math.min(180, e.contentOffset.y);
+  });
+  const uid = useAuthStore(st => st.firebaseUser?.uid);
+  const name = useProfileStore(st => st.displayName.trim() || 'Guest');
+  const photo = useProfileStore(st => st.photoURL);
+  const tagline = useProfileStore(st => st.tagline);
+  const cycles = useTasbeehStore(st => st.cycles);
+  const log = usePrayerTrackerStore(st => st.byDay);
+  const bookmarks = useQuranProgressStore(st => st.bookmarks);
+  const recents = useQuranProgressStore(st => st.recentSurahs);
+  const today = useLocalDay().split('-').reverse().join('-');
+  const streak = useMemo(() => computeStreak(log, today), [log, today]);
+  const best = useMemo(() => longestFajrStreak(log), [log]);
+  const unique = useMemo(
+    () => new Set(recents.map(r => r.surahNumber)).size,
+    [recents],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      const idle = requestIdleCallback(
+        () => {
+          ensureOfflineQuranIndex();
+          if (uid) {
+            pullAndMergePrayer(uid);
+            pullAndMergeTasbeeh(uid);
+          }
+        },
+        { timeout: 1200 },
+      );
+      return () => cancelIdleCallback(idle);
+    }, [uid]),
+  );
+  const showPrayers = () =>
+    tabs?.navigate('ToolsTab', { screen: 'PrayerTracker', initial: false });
+  const narrow = width / fontScale < 325;
+  const size = narrow ? 82 : Math.min(172, Math.round(width * 0.38));
+  const nameSize = narrow
+    ? 27
+    : Math.min(
+        31,
+        Math.max(
+          21,
+          Math.floor(
+            (width - size - 40) /
+              (Math.max(
+                ...name.split(/\s+/).map(word => Array.from(word).length),
+              ) *
+                0.62 *
+                fontScale),
+          ),
+        ),
+      );
+  return (
+    <View
+      style={[
+        s.root,
+        { paddingLeft: left, paddingRight: right, backgroundColor: c.paper },
+      ]}
+    >
+      <FocusedStatusBar barStyle="light-content" />
+      <View
+        style={[
+          hero.top,
+          solar && { backgroundColor: solar.sky },
+          { paddingTop: top + 4 },
+        ]}
+      >
+        <View style={hero.topRow}>
+          <TabTitle name="Profile" scroll={scroll} toTop={toTop} />
+        </View>
+      </View>
+      <Animated.ScrollView
+        ref={list}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={[hero.sky, solar?.header]}>
+          <View style={[s.identity, narrow && s.stack]}>
+            <View style={narrow ? undefined : s.grow}>
+              <HeroCopy scroll={scroll}>
+                <View style={hero.eyebrow}>
+                  <MoonStar size={16} color={sky.accent} />
+                  <Text style={hero.kicker}>
+                    {uid ? 'Signed in' : 'As-salamu alaykum'}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    hero.name,
+                    s.name,
+                    {
+                      fontSize: nameSize,
+                      lineHeight: Math.ceil(nameSize * 1.28),
+                    },
+                  ]}
+                  maxFontSizeMultiplier={1.3}
+                >
+                  {name}
+                </Text>
+                {!!tagline && <Text style={hero.verse}>{tagline}</Text>}
+              </HeroCopy>
+            </View>
+            <ProfilePortrait
+              name={name}
+              photo={photo}
+              size={size}
+              scroll={scroll}
+            />
+          </View>
+          <View style={[s.totals, narrow && s.stackedStats]}>
+            <Stat value={streak} label="Day streak" open={showPrayers} />
+            <View style={narrow ? s.horizontal : s.divider} />
+            <Stat
+              value={bookmarks.length}
+              label="Bookmarks"
+              open={() =>
+                tabs?.navigate('QuranTab', {
+                  screen: 'QuranHome',
+                  pop: true,
+                  params: { openBookmarks: true },
+                })
+              }
+            />
+            <View style={narrow ? s.horizontal : s.divider} />
+            <Stat
+              value={cycles}
+              label="Tasbeeh cycles"
+              open={() =>
+                tabs?.navigate('ToolsTab', {
+                  screen: 'Tasbeeh',
+                  initial: false,
+                })
+              }
+            />
+          </View>
+        </View>
+        <View style={s.sheet}>
+          <View style={s.corners} />
+          <Animated.View
+            style={[
+              hero.paper,
+              solar?.fadePaper && !reduced && motion.paper,
+              { backgroundColor: c.paper },
+            ]}
+          >
+            <View style={s.content}>
+              <Week today={today} />
+              <View style={[s.goals, { borderColor: c.line }]}>
+                <Text style={[textStyle.section, { color: c.ink }]}>
+                  Personal goals
+                </Text>
+                <Goal
+                  title="Best Fajr streak in days"
+                  value={best}
+                  target={30}
+                />
+                <Goal
+                  title="Surahs opened recently"
+                  value={unique}
+                  target={5}
+                />
+              </View>
+              <AppearanceSettings />
+              <QuranSettings />
+              <OfflineRow />
+              <PrayerSettings />
+              <AccountSettings />
+            </View>
+          </Animated.View>
+        </View>
+      </Animated.ScrollView>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1 },
+  grow: { flex: 1 },
+  identity: {
     flexDirection: 'row',
-    gap: spacing.sm,
-    marginBottom: spacing.xl,
-  },
-  statTile: {
-    flex: 1,
-    borderRadius: radius.sm,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xs,
     alignItems: 'center',
+    paddingLeft: 20,
+    paddingRight: 12,
+    gap: 6,
+    maxWidth: 660,
+    width: '100%',
+    alignSelf: 'center',
+    paddingTop: 4,
+    paddingBottom: 12,
+  },
+  stack: { flexDirection: 'column-reverse', alignItems: 'flex-start' },
+  name: { flexShrink: 1 },
+  totals: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    maxWidth: 620,
+    width: '100%',
+    alignSelf: 'center',
+    paddingHorizontal: 8,
+    paddingBottom: 20,
+  },
+  stackedStats: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    paddingHorizontal: 20,
+  },
+  statRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 48,
+  },
+  stat: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    minHeight: 56,
     gap: 4,
   },
-  statNum: {
-    fontFamily: fontFamilies.headline,
-    fontSize: 20,
-    fontWeight: '800',
+  value: {
+    ...getFontConfig(fontFamilies.headline, '800'),
+    fontSize: 24,
+    includeFontPadding: false,
+    color: sky.ink,
+    fontVariant: ['tabular-nums'],
   },
   statLabel: {
-    fontFamily: fontFamilies.body,
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.2,
+    ...getFontConfig(fontFamilies.body, '600'),
+    fontSize: 13,
+    includeFontPadding: false,
+    color: sky.muted,
     textAlign: 'center',
+    flexShrink: 1,
   },
-  sectionHead: {
+  divider: {
+    alignSelf: 'center',
+    width: 1,
+    height: 36,
+    backgroundColor: sky.line,
+  },
+  horizontal: { height: 1, backgroundColor: sky.line },
+  sheet: { marginTop: -1 },
+  corners: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    left: 0,
+    height: 28,
+    backgroundColor: sky.paper,
+  },
+  content: {
+    width: '100%',
+    alignSelf: 'center',
+    maxWidth: 620,
+    paddingBottom: 28,
+  },
+  between: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: spacing.md,
-  },
-  sectionTitle: {
-    fontFamily: fontFamilies.headline,
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  sectionTitleSolo: {
-    fontFamily: fontFamilies.headline,
-    fontSize: 20,
-    fontWeight: '800',
-    marginBottom: spacing.md,
-    marginTop: spacing.lg,
-  },
-  sectionLink: {
-    fontFamily: fontFamilies.body,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  activityCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: spacing.lg,
-    borderRadius: radius.sm,
-    marginBottom: spacing.sm,
-    shadowOpacity: 0.04,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 2,
-  },
-  activityIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: spacing.md,
-  },
-  activityTextCol: { flex: 1 },
-  activityTitle: {
-    fontFamily: fontFamilies.body,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  activitySub: {
-    fontFamily: fontFamilies.body,
-    fontSize: 12,
-    fontWeight: '500',
-    marginTop: 2,
-    opacity: 0.65,
-  },
-  achieveGrid: {
-    marginBottom: spacing.lg,
-    flexDirection: 'row',
+    gap: 8,
     flexWrap: 'wrap',
-    gap: spacing.md,
   },
-  achieveCard: {
-    width: '47%',
-    flexGrow: 1,
-    borderRadius: radius.sm,
-    padding: spacing.lg,
-    alignItems: 'center',
-    gap: spacing.sm,
+  week: {
+    paddingTop: 18,
+    paddingBottom: 16,
+    gap: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  achieveIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 1,
+  chart: { flexDirection: 'row', gap: 10 },
+  column: { flex: 1, alignItems: 'center', gap: 3 },
+  mark: { height: 6, width: '100%', maxWidth: 42, borderRadius: 3 },
+  weekday: { fontSize: 11, marginTop: 4, textAlign: 'center' },
+  goals: {
+    paddingVertical: 17,
+    gap: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  achieveTitle: {
-    fontFamily: fontFamilies.body,
-    fontSize: 14,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  achieveSub: {
-    fontFamily: fontFamilies.body,
-    fontSize: 12,
-    fontWeight: '500',
-    textAlign: 'center',
-    lineHeight: 17,
-  },
-  duaCard: {
-    borderRadius: radius.md,
-    padding: spacing.xl,
-    alignItems: 'center',
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  quoteMark: {
-    position: 'absolute',
-    top: spacing.sm,
-    right: spacing.md,
-    fontSize: 72,
-    fontFamily: fontFamilies.headline,
-    opacity: 0.08,
-  },
-  duaText: {
-    fontFamily: fontFamilies.body,
-    fontSize: 17,
-    fontWeight: '600',
-    fontStyle: 'italic',
-    textAlign: 'center',
-    lineHeight: 26,
-    zIndex: 1,
-  },
-  shareAction: {
-    minHeight: 44,
-    gap: spacing.xs,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  goal: { gap: 9 },
+  track: { height: 5, borderRadius: 3 },
 });

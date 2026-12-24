@@ -63,10 +63,8 @@ export function quranLibrary(
   const positions = new Map(recent.map(r => [r.surahNumber, r.lastReadAyah]));
   if (resume) positions.set(resume.surahNumber, resume.ayahNumber);
   const saved = new Set(bookmarks.map(b => b.surahNumber));
-  const index = catalog.map(s => ({
-    s,
-    terms: [s.name, s.englishName, s.englishNameTranslation].map(fold),
-  }));
+  // Normalising hundreds of titles is only needed for a text search.
+  let index: { s: QuranApiSurah; terms: string[] }[] | undefined;
   const chapter = (s: QuranApiSurah, exact?: number): ReadingRow => {
     const position = positions.get(s.number) ?? 1;
     const ayah = exact ?? (valid(s.number, position) ? position : 1);
@@ -125,6 +123,10 @@ export function quranLibrary(
     if (/^\d+$/.test(q)) return rows.Surahs.filter(r => r.number === Number(q));
     const term = fold(q);
     if (!term) return [];
+    index ??= catalog.map(s => ({
+      s,
+      terms: [s.name, s.englishName, s.englishNameTranslation].map(fold),
+    }));
     return index
       .filter(item => item.terms.some(t => t.includes(term)))
       .map(({ s }) => chapter(s));

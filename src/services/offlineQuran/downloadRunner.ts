@@ -1,4 +1,4 @@
-import { fetchSurahReaderDataWithRetry } from '../quranApi';
+import { fetchSurahReaderDataWithRetry, fetchSurahTranslation } from '../quranApi';
 import {
   OFFLINE_EDITION_AUDIO,
   OFFLINE_EDITION_TEXT,
@@ -72,11 +72,18 @@ export async function downloadSingleSurahFull(
   if (shouldPause()) return 'paused';
 
   const { surah, ayahs } = await fetchSurahReaderDataWithRetry(surahNumber);
+  let hindi: Record<number, string> = {};
+  try {
+    hindi = await fetchSurahTranslation(surahNumber, 'hi');
+  } catch {
+    // Arabic and English remain savable when an optional translation is offline.
+  }
 
   const storedAyahs: StoredAyahRow[] = ayahs.map(a => ({
     numberInSurah: a.numberInSurah,
     arabic: a.arabic,
     translation: a.translation,
+    translationHindi: hindi[a.numberInSurah],
     remoteAudioUrl: a.audioUrl ?? null,
     localAudioRel: null,
   }));

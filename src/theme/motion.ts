@@ -6,4 +6,10 @@ export const motion = {
   entrance: [0.2, 0.8, 0.2, 1] as const,
   reveal: [0.5, 0, 0.2, 1] as const,
   sky: 950,
+  paper: {
+    transitionProperty: 'backgroundColor' as const,
+    transitionDuration: 420,
+  },
+  // Tab scenes and the dock change surface together.
+  tab: 230,
 };

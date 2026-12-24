@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import { create } from 'zustand';
 import { useThemePalette } from '../../theme/useThemePalette';
+import { nightPaper } from '../../theme/skyNightStore';
 
 const light = {
   paper: '#FBF8F0',
@@ -26,22 +27,24 @@ const dark = {
   ivory: '#302919',
   bell: '#A9CFC0',
 };
-// The time-of-day surface applies to Home and its dock only.
+// A held prayer previews a different time on Home and its dock only.
 const HomePaper = createContext<typeof light | null>(null);
 export const HomePaperProvider = HomePaper.Provider;
-export const useHomeDock = create<{ night: boolean; quiet: boolean }>(() => ({
-  night: false,
-  quiet: false,
-}));
+export const useHomeDock = create<{ night: boolean | null; quiet: boolean }>(
+  () => ({
+    night: null,
+    quiet: false,
+  }),
+);
 export function homePaper(darkMode: boolean, night: number) {
-  if (darkMode || night >= 0.67) return dark;
+  if (darkMode || night >= nightPaper) return dark;
   if (night > 0.18) return { ...light, paper: '#FFF2E5', soft: '#F7E6D0' };
   return light;
 }
 export function useHomeTheme() {
-  const { scheme } = useThemePalette();
+  const { scheme, solar } = useThemePalette();
   const home = useContext(HomePaper);
-  return home ?? (scheme === 'dark' ? dark : light);
+  return home ?? solar?.home ?? (scheme === 'dark' ? dark : light);
 }
 
 // Continuation of the login scene, independent of the reading surface's theme.

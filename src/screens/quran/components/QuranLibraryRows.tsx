@@ -1,16 +1,14 @@
-import { memo, useLayoutEffect } from 'react';
+import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Bookmark, History } from 'lucide-react-native';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { MotionPressable } from '../../../components/atoms/MotionPressable';
 import { fontFamilies, getFontConfig } from '../../../theme/typography';
-import { motion } from '../../../theme/motion';
 import { useHomeTheme } from '../../home/homeTheme';
 import { sections, type ReadingRow, type Section } from '../quranLibrary';
 
@@ -22,34 +20,29 @@ const body = getFontConfig(fontFamilies.body, '600');
 const tabLabels: Record<Section, string> = {
   Surahs: 'Surah',
   Juz: 'Para (Juz)',
-  Recent: 'Recently Read',
+  Recent: 'Recent',
   Saved: 'Bookmarks',
 };
 
+// The screen owns the underline's fractional position so a swipe can drive it.
 export function LibraryTabs({
   active,
+  position,
   select,
   measure,
 }: {
   active: Section;
+  position: SharedValue<number>;
   select: (tab: Section) => void;
   measure: (height: number) => void;
 }) {
   const c = useHomeTheme();
   const reduced = useReducedMotion();
   const width = useSharedValue(0);
-  const index = useSharedValue(sections.indexOf(active));
-  useLayoutEffect(() => {
-    const target = sections.indexOf(active);
-    index.value = reduced
-      ? target
-      : withTiming(target, {
-          duration: 340,
-          easing: Easing.bezier(...motion.soft),
-        });
-  }, [index, active, reduced]);
   const glide = useAnimatedStyle(() => ({
-    transform: [{ translateX: (width.value * index.value) / sections.length }],
+    transform: [
+      { translateX: (width.value * position.value) / sections.length },
+    ],
   }));
   return (
     <View
@@ -104,7 +97,6 @@ export const LibraryRow = memo(function LibraryRowView({
   return (
     <Pressable
       accessibilityRole="button"
-      unstable_pressDelay={70}
       style={({ pressed }) => [s.wrap, pressed && { backgroundColor: c.soft }]}
       accessibilityLabel={`${item.title}, ${item.detail}. Open surah ${
         item.surah
@@ -154,6 +146,35 @@ export const LibraryRow = memo(function LibraryRowView({
         )}
       </View>
     </Pressable>
+  );
+});
+
+const ignore = () => {};
+
+// A screenful of a neighbouring section, shown beside the list during a swipe.
+export const PeekRows = memo(function PeekRowsView({
+  section,
+  rows,
+}: {
+  section: Section;
+  rows: readonly ReadingRow[];
+}) {
+  const c = useHomeTheme();
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ backgroundColor: c.paper }}
+    >
+      {rows.length ? (
+        rows
+          .slice(0, 10)
+          .map(item => <LibraryRow key={item.key} item={item} open={ignore} />)
+      ) : (
+        <EmptySection active={section} reset={ignore} />
+      )}
+    </View>
   );
 });
 

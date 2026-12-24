@@ -1,8 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
-  StatusBar,
   StyleSheet,
   Text,
   View,
@@ -12,7 +10,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
-  LinearTransition,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
@@ -23,7 +20,6 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useQuery } from '@tanstack/react-query';
 import {
   useFocusEffect,
-  useIsFocused,
   useNavigation,
   useRoute,
   type RouteProp,
@@ -38,12 +34,18 @@ import {
   RefreshCw,
 } from 'lucide-react-native';
 import type { QuranStackParamList } from '../../navigation/types';
+import { FocusedStatusBar } from '../../components/atoms/FocusedStatusBar';
 import { MotionPressable } from '../../components/atoms/MotionPressable';
-import { OFFLINE_QURAN_VERSION } from '../../services/offlineQuran/constants';
-import { loadSurahReaderDataOfflineFirst } from '../../services/offlineQuran/reader';
+import {
+  editionNames,
+  TranslationOptionsSheet,
+} from './components/TranslationControl';
+import { useReadingText } from './useReadingText';
+import { ReadingState } from './components/ReadingFrame';
 import {
   fetchRecitationUrls,
   type AyahReaderRow,
+  type QuranTranslation,
 } from '../../services/quranApi';
 import { getSurahReaderColors } from '../../services/quran/surahReaderAppearance';
 import { useSurahCatalog } from '../../services/quran/catalog';
@@ -61,7 +63,7 @@ import { SurahOpening, readerSky } from './components/SurahOpening';
 
 type Nav = NativeStackNavigationProp<QuranStackParamList, 'SurahReader'>;
 type R = RouteProp<QuranStackParamList, 'SurahReader'>;
-type Panel = 'jump' | 'appearance';
+type Panel = 'jump' | 'appearance' | 'language';
 const viewability = {
   viewAreaCoveragePercentThreshold: 18,
   minimumViewTime: 110,
@@ -73,9 +75,6 @@ const tint = {
   transitionProperty: 'backgroundColor',
   transitionDuration: 190,
 } as const;
-const reflow = LinearTransition.duration(310).easing(
-  Easing.bezier(...motion.reveal),
-);
 
 export function SurahReaderScreen() {
   const { surahNumber, ayahNumber = 1 } = useRoute<R>().params;
@@ -93,18 +92,19 @@ const Toolbar = memo(function ToolbarView({
   surah,
   current,
   total,
+  translationLanguage,
   onPanel,
 }: {
   title: string;
   surah: number;
   current: number;
   total: number;
+  translationLanguage: QuranTranslation;
   onPanel: (panel: Panel) => void;
 }) {
   const nav = useNavigation<Nav>();
   const reduced = useReducedMotion();
   const translation = useQuranProgressStore(st => st.showTranslation);
-  const toggle = useQuranProgressStore(st => st.setShowTranslation);
   return (
     <View style={s.toolbar}>
       <MotionPressable
@@ -139,16 +139,20 @@ const Toolbar = memo(function ToolbarView({
           adjustsFontSizeToFit
           maxFontSizeMultiplier={1.4}
         >
-          Ayah {current} of {total} · Para {juzForAyah(surah, current)}
+          Ayah {current} of {total} ·{' '}
+          {translation && translationLanguage === 'ur-Deva'
+            ? 'Draft'
+            : `Para ${juzForAyah(surah, current)}`}
         </Text>
       </MotionPressable>
       <MotionPressable
         style={s.hit}
         accessibilityLabel={
-          translation ? 'Hide translation' : 'Show translation'
+          translation
+            ? `Translation, ${editionNames[translationLanguage]}. Change language`
+            : 'Choose translation'
         }
-        accessibilityState={{ selected: translation }}
-        onPress={() => toggle(!translation)}
+        onPress={() => onPanel('language')}
       >
         <Animated.View
           style={[
@@ -177,13 +181,13 @@ const Toolbar = memo(function ToolbarView({
   );
 });
 
-function useReaderData(surahNumber: number) {
-  const text = useQuery({
-    retry: false,
-    queryKey: ['quran', 'reader', surahNumber, OFFLINE_QURAN_VERSION],
-    queryFn: () => loadSurahReaderDataOfflineFirst(surahNumber),
-    staleTime: 1000 * 60 * 60 * 6,
-  });
+function useReaderData(
+  surahNumber: number,
+  translationLanguage: QuranTranslation,
+  show: boolean,
+) {
+  const { text, translations, waiting, failed, retryTranslation } =
+    useReadingText(surahNumber, show ? translationLanguage : null);
   const data = text.data;
   const needsAudio = useMemo(
     () => !!data?.ayahs.some(a => !a.audioUrl),
@@ -199,11 +203,12 @@ function useReaderData(surahNumber: number) {
   const urls = audio.data;
   const rows = useMemo(() => {
     if (!data) return [];
-    if (!urls) return data.ayahs;
-    return data.ayahs.map(a =>
-      a.audioUrl ? a : { ...a, audioUrl: urls[a.numberInSurah] },
-    );
-  }, [data, urls]);
+    return data.ayahs.map(a => ({
+      ...a,
+      translation: translations?.[a.numberInSurah],
+      audioUrl: a.audioUrl ?? urls?.[a.numberInSurah],
+    }));
+  }, [data, translations, urls]);
   const retryAudio = audio.refetch;
   const play = useCallback(
     (item: AyahReaderRow) => {
@@ -231,7 +236,15 @@ function useReaderData(surahNumber: number) {
     },
     [data, retryAudio, rows, surahNumber],
   );
-  return { text, rows, play, fetching: audio.isFetching };
+  return {
+    text,
+    rows,
+    play,
+    waiting,
+    failed,
+    retryTranslation,
+    fetching: audio.isFetching,
+  };
 }
 
 function Reader({
@@ -242,17 +255,22 @@ function Reader({
   ayahNumber: number;
 }) {
   const nav = useNavigation<Nav>();
-  const focused = useIsFocused();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const { scheme } = useThemePalette();
+  const { scheme, solar } = useThemePalette();
   const theme = useQuranProgressStore(st => st.surahReaderTheme);
-  const c = getSurahReaderColors(theme ?? scheme);
+  const c = theme
+    ? getSurahReaderColors(theme)
+    : solar?.reader ?? getSurahReaderColors(scheme);
   const scale = useQuranProgressStore(st => st.surahReaderFontScale);
   const setScale = useQuranProgressStore(st => st.setSurahReaderFontScale);
   const translation = useQuranProgressStore(st => st.showTranslation);
+  const translationLanguage = useQuranProgressStore(
+    st => st.translationLanguage,
+  );
   const { data: catalog } = useSurahCatalog();
-  const { text, rows, play, fetching } = useReaderData(surahNumber);
+  const { text, rows, play, fetching, waiting, failed, retryTranslation } =
+    useReaderData(surahNumber, translationLanguage, translation);
   const surah = text.data?.surah ?? catalog[surahNumber - 1];
   const total = surah.numberOfAyahs;
   const [start, setStart] = useState(() =>
@@ -420,6 +438,7 @@ function Reader({
         colors={c}
         scale={scale}
         translation={translation}
+        translationLanguage={translationLanguage}
         fetching={fetching}
         playback={
           active !== item.numberInSurah
@@ -439,6 +458,7 @@ function Reader({
       c,
       scale,
       translation,
+      translationLanguage,
       fetching,
       active,
       loading,
@@ -466,23 +486,56 @@ function Reader({
   const earlier = Math.max(1, start - 10);
   const next = catalog[surahNumber];
   const header = useMemo(
-    () =>
-      start === 1 ? (
-        <SurahOpening surah={surah} scroll={scroll} paper={c.paper} />
-      ) : (
-        <MotionPressable
-          style={s.earlier}
-          onPress={() => goTo(earlier)}
-          accessibilityLabel={`Show earlier ayahs ${earlier} to ${start - 1}`}
-        >
-          <ChevronUp size={17} color={c.accent} />
-          <Text style={[s.link, { color: c.accent }]}>
-            Earlier ayahs · {earlier}
-            {earlier < start - 1 ? `–${start - 1}` : ''}
+    () => (
+      <>
+        {start === 1 ? (
+          <SurahOpening surah={surah} scroll={scroll} paper={c.paper} />
+        ) : (
+          <MotionPressable
+            style={s.earlier}
+            onPress={() => goTo(earlier)}
+            accessibilityLabel={`Show earlier ayahs ${earlier} to ${start - 1}`}
+          >
+            <ChevronUp size={17} color={c.accent} />
+            <Text style={[s.link, { color: c.accent }]}>
+              Earlier ayahs · {earlier}
+              {earlier < start - 1 ? ` to ${start - 1}` : ''}
+            </Text>
+          </MotionPressable>
+        )}
+        {translation && translationLanguage === 'ur-Deva' && (
+          <Text style={[s.translationNote, { color: c.gold }]}>
+            Kanzul Iman · Automatic script conversion. Check the Urdu original.
           </Text>
-        </MotionPressable>
-      ),
-    [start, surah, scroll, c, earlier, goTo],
+        )}
+        {waiting || failed ? (
+          <View style={s.translationNote}>
+            <ReadingState
+              colors={c}
+              label={
+                translationLanguage === 'hi'
+                  ? 'Hindi translation'
+                  : 'English translation'
+              }
+              retry={failed ? retryTranslation : undefined}
+            />
+          </View>
+        ) : null}
+      </>
+    ),
+    [
+      start,
+      surah,
+      scroll,
+      c,
+      earlier,
+      goTo,
+      translationLanguage,
+      translation,
+      waiting,
+      failed,
+      retryTranslation,
+    ],
   );
   const footer = useMemo(
     () =>
@@ -526,12 +579,13 @@ function Reader({
         },
       ]}
     >
-      {focused && <StatusBar barStyle="light-content" />}
+      <FocusedStatusBar barStyle="light-content" />
       <Toolbar
         title={surah.englishName}
         current={current}
         total={total}
         surah={surahNumber}
+        translationLanguage={translationLanguage}
         onPanel={setPanel}
       />
       <View
@@ -546,7 +600,6 @@ function Reader({
               keyExtractor={keyFor}
               renderItem={render}
               CellRendererComponentStyle={s.verseCell}
-              itemLayoutAnimation={reduced ? undefined : reflow}
               ListHeaderComponent={header}
               ListEmptyComponent={
                 text.isError ? (
@@ -565,11 +618,9 @@ function Reader({
                     </MotionPressable>
                   </View>
                 ) : (
-                  <ActivityIndicator
-                    accessibilityLabel="Loading ayahs"
-                    color={c.accent}
-                    style={s.problem}
-                  />
+                  <View style={s.translationNote}>
+                    <ReadingState colors={c} label="ayahs" />
+                  </View>
                 )
               }
               ListFooterComponent={rows.length ? footer : undefined}
@@ -578,11 +629,11 @@ function Reader({
               onScroll={onScroll}
               scrollEventThrottle={16}
               showsVerticalScrollIndicator={false}
-              initialNumToRender={6}
-              maxToRenderPerBatch={6}
-              windowSize={5}
+              initialNumToRender={2}
+              maxToRenderPerBatch={3}
+              windowSize={3}
               removeClippedSubviews={false}
-              updateCellsBatchingPeriod={32}
+              updateCellsBatchingPeriod={55}
               onViewableItemsChanged={onViewableItemsChanged}
               viewabilityConfig={viewability}
               onScrollToIndexFailed={({ index }) => {
@@ -594,15 +645,24 @@ function Reader({
         </GestureDetector>
         <ReaderAudioPlayerSheet containerHeight={height} />
       </View>
-      {panel && (
-        <ReaderSheet
-          page={panel}
-          current={current}
-          count={total}
+      {panel === 'language' ? (
+        <TranslationOptionsSheet
           colors={c}
-          jump={goTo}
+          visible={translation}
+          setVisible={useQuranProgressStore.getState().setShowTranslation}
           close={() => setPanel(null)}
         />
+      ) : (
+        panel && (
+          <ReaderSheet
+            page={panel}
+            current={current}
+            count={total}
+            colors={c}
+            jump={goTo}
+            close={() => setPanel(null)}
+          />
+        )
       )}
     </View>
   );
@@ -678,6 +738,7 @@ const s = StyleSheet.create({
     gap: 6,
   },
   link: { ...getFontConfig(fontFamilies.body, '600'), fontSize: 14 },
+  translationNote: { paddingHorizontal: 22, paddingVertical: 10 },
   problem: { padding: 32, alignItems: 'center', gap: 18 },
   retry: {
     flexDirection: 'row',

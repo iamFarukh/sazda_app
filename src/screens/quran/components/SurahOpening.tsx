@@ -1,3 +1,4 @@
+import { useAfterFirstFrame } from '../../../hooks/useAfterFirstFrame';
 import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -135,6 +136,7 @@ export const SurahOpening = memo(function SurahOpeningView({
   scroll,
   paper,
 }: Props) {
+  const ready = useAfterFirstFrame();
   const reduced = useReducedMotion();
   const fade = useAnimatedStyle(() =>
     reduced
@@ -154,7 +156,7 @@ export const SurahOpening = memo(function SurahOpeningView({
         renderToHardwareTextureAndroid
         shouldRasterizeIOS
       >
-        <Arch />
+        {ready && <Arch />}
       </View>
       <Animated.View style={[s.inscription, fade]}>
         <Text

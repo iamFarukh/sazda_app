@@ -1,280 +1,577 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { FlatList, Platform, Pressable, StyleSheet, Switch, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { TrueSheet } from '@lodev09/react-native-true-sheet';
-import { BookOpenText, Languages, Settings, X } from 'lucide-react-native';
-import { IconButton } from '../../components/atoms/IconButton/IconButton';
-import { SazdaText } from '../../components/atoms/SazdaText/SazdaText';
-import { ToolsSubheader } from '../../components/molecules/ToolsSubheader/ToolsSubheader';
-import type { DailyDua } from '../../data/dailyDuas';
-import { DAILY_DUAS } from '../../data/dailyDuas';
-import { useTrueSheetOpenSync } from '../../hooks/useTrueSheetOpenSync';
-import { radius } from '../../theme/radius';
-import { spacing } from '../../theme/spacing';
-import type { AppPalette } from '../../theme/useThemePalette';
-import type { ResolvedScheme } from '../../theme/useThemePalette';
-import { useThemePalette } from '../../theme/useThemePalette';
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from 'react';
+import {
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import {
+  useFocusEffect,
+  useNavigation,
+  usePreventRemove,
+} from '@react-navigation/native';
+import { useMMKVString } from 'react-native-mmkv';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bookmark,
+  Search,
+  Sparkle,
+  X,
+} from 'lucide-react-native';
+import Animated, {
+  FadeIn,
+  FadeOut,
+  LinearTransition,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  withTiming,
+  useReducedMotion,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { MotionPressable } from '../../components/atoms/MotionPressable';
+import { FocusedStatusBar } from '../../components/atoms/FocusedStatusBar';
+import { hero } from '../../components/organisms/TabHero';
+import { fontFamilies, getFontConfig } from '../../theme/typography';
+import { accountStorageKey } from '../../services/accountScope';
+import { mmkv } from '../../services/storage';
+import { DAILY_DUAS, DUA_TOPICS, type DailyDua } from '../../data/dailyDuas';
+import { sanctuary as sky, useHomeTheme } from '../home/homeTheme';
+import { DuaArt } from './DuaArt';
+import { DuaReader, SaveDua, type Reading } from './DuaReader';
+import { duaOfDay, filterDuas, searchDuas, type DuaFilter } from './duaLibrary';
 
-/** Matches `SurahReaderScreen` list padding and ayah separators for visual consistency. */
-function createDuasStyles(c: AppPalette, _scheme: ResolvedScheme, sheetBottomInset: number) {
-  return StyleSheet.create({
-    safe: { flex: 1, backgroundColor: c.surface },
-    body: { flex: 1 },
-    sheet: {
-      paddingHorizontal: spacing.lg,
-      paddingTop: spacing.md,
-      paddingBottom: Math.max(sheetBottomInset, spacing.md),
-    },
-    sheetHandle: {
-      alignSelf: 'center',
-      width: 44,
-      height: 5,
-      borderRadius: 3,
-      marginBottom: spacing.md,
-    },
-    sheetHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: spacing.sm,
-    },
-    sheetCloseHit: { padding: spacing.sm },
-    sheetTitle: { fontWeight: '900' },
-    sheetSubtitle: { opacity: 0.9, marginBottom: spacing.md },
-    toggleRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: spacing.md,
-      paddingVertical: spacing.sm,
-    },
-    toggleLeft: {
-      flex: 1,
-      minWidth: 0,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-    },
-    toggleIcon: {
-      width: 36,
-      height: 36,
-      borderRadius: 10,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: c.surfaceContainerHighest,
-    },
-    toggleLabels: { flex: 1, minWidth: 0, gap: 2 },
-    toggleHint: { opacity: 0.85, lineHeight: 17 },
-    toggleSwitch: {
-      transform: [{ scale: Platform.OS === 'ios' ? 0.88 : 0.95 }],
-    },
-    listContent: {
-      paddingHorizontal: spacing.lg,
-      paddingBottom: spacing.x3xl + 72,
-      paddingTop: spacing.xs,
-    },
-    duaRow: {
-      paddingVertical: spacing.lg,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: 'rgba(191, 201, 195, 0.35)',
-      gap: spacing.sm,
-    },
-    title: {
-      marginBottom: spacing.xs,
-    },
-    /** Slightly larger than `SurahReaderScreen` ayah (22) — duas are short blocks. */
-    arabic: {
-      fontSize: 24,
-      lineHeight: 40,
-    },
-    hindiBlock: {
-      marginTop: spacing.xs,
-      lineHeight: 24,
-      fontSize: 15,
-    },
-    hindiLabel: {
-      marginTop: spacing.sm,
-      opacity: 0.75,
-      fontSize: 10,
-      letterSpacing: 1,
-    },
-    fabWrap: {
-      position: 'absolute',
-      right: spacing.lg,
-      bottom: spacing.lg,
-    },
-  });
-}
+const filters = ['All', 'Saved', ...DUA_TOPICS] as const;
+const enter = FadeIn.duration(180);
+const leave = FadeOut.duration(140);
+const settle = LinearTransition.duration(220);
+const keyFor = (item: DailyDua) => item.id;
+const filterFade = {
+  transitionProperty: 'backgroundColor',
+  transitionDuration: 175,
+} as const;
 
-type DuasStyles = ReturnType<typeof createDuasStyles>;
-
-type RowProps = {
-  item: DailyDua;
-  showTransliteration: boolean;
-  showMeaning: boolean;
-  styles: DuasStyles;
-};
-
-const DuaRow = memo(function DuaRow({ item, showTransliteration, showMeaning, styles: s }: RowProps) {
+const Featured = memo(function FeaturedDua({
+  scroll,
+  open,
+}: {
+  scroll: SharedValue<number>;
+  open: (reading: Reading) => void;
+}) {
+  const { width, fontScale } = useWindowDimensions();
+  const [item, setItem] = useState(() => duaOfDay(new Date()));
+  useFocusEffect(
+    useCallback(() => {
+      setItem(duaOfDay(new Date()));
+    }, []),
+  );
+  const small = width / fontScale < 340;
+  const artWidth = Math.min(178, Math.floor(width * (small ? 0.32 : 0.41)));
   return (
-    <View style={s.duaRow}>
-      <SazdaText variant="titleSm" color="primary" style={s.title}>
-        {item.title}
-      </SazdaText>
-      <SazdaText variant="verse" color="primary" align="right" rtl style={s.arabic}>
-        {item.arabic}
-      </SazdaText>
-      {showTransliteration ? (
-        <>
-          <SazdaText variant="label" color="onSurfaceVariant" style={s.hindiLabel}>
-            Transliteration (Hindi)
-          </SazdaText>
-          <SazdaText variant="bodyMedium" color="onSurfaceVariant" style={s.hindiBlock}>
-            {item.transliteration}
-          </SazdaText>
-        </>
-      ) : null}
-      {showMeaning ? (
-        <>
-          <SazdaText variant="label" color="onSurfaceVariant" style={s.hindiLabel}>
-            Meaning (Hindi)
-          </SazdaText>
-          <SazdaText variant="bodyMedium" color="onSurface" style={s.hindiBlock}>
-            {item.meaning}
-          </SazdaText>
-        </>
-      ) : null}
+    <View style={[hero.sky, hero.top]}>
+      <View
+        style={[
+          hero.scene,
+          s.scene,
+          { paddingRight: artWidth, minHeight: (artWidth * 254) / 208 + 14 },
+        ]}
+      >
+        <DuaArt width={artWidth} scroll={scroll} />
+        <View style={hero.eyebrow}>
+          <Sparkle size={15} color={sky.accent} fill={sky.accent} />
+          <Text style={[hero.kicker, s.shrink]}>Dua of the day</Text>
+        </View>
+        <Text style={[s.feature, small && s.small]} maxFontSizeMultiplier={1.4}>
+          {item.title}
+        </Text>
+        <MotionPressable
+          style={[hero.action, s.read]}
+          accessibilityLabel={`Read today's dua, ${item.title}`}
+          onPress={() =>
+            open({ collection: DAILY_DUAS, start: DAILY_DUAS.indexOf(item) })
+          }
+        >
+          <Text style={hero.actionText}>Read dua</Text>
+          <ArrowRight color={sky.paper} size={17} />
+        </MotionPressable>
+      </View>
     </View>
   );
 });
 
-export function DailyDuasScreen() {
-  const { colors: c, scheme } = useThemePalette();
-  const insets = useSafeAreaInsets();
-  const styles = useMemo(() => createDuasStyles(c, scheme, Math.max(insets.bottom, spacing.md)), [c, scheme, insets.bottom]);
-  const [showTransliteration, setShowTransliteration] = useState(false);
-  const [showMeaning, setShowMeaning] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const sheetRef = useRef<TrueSheet>(null);
+function Topics({
+  filter,
+  select,
+}: {
+  filter: DuaFilter;
+  select: (topic: DuaFilter) => void;
+}) {
+  const c = useHomeTheme();
+  const reduced = useReducedMotion();
+  return (
+    <View style={hero.seam}>
+      <View style={[hero.paper, s.paper, { backgroundColor: c.paper }]}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={s.filters}
+          overScrollMode="never"
+        >
+          {filters.map(topic => {
+            const active = topic === filter;
+            const color = active ? c.paper : c.ink;
+            return (
+              <MotionPressable
+                key={topic}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={topic === 'All' ? 'All duas' : topic}
+                onPress={() => select(topic)}
+              >
+                <Animated.View
+                  style={[
+                    s.chip,
+                    !reduced && filterFade,
+                    {
+                      backgroundColor: active ? c.accent : c.surface,
+                      borderColor: active ? c.accent : c.line,
+                    },
+                  ]}
+                >
+                  {topic === 'Saved' && <Bookmark color={color} size={15} />}
+                  <Text style={[s.chipText, { color }]}>
+                    {topic === 'All' ? `All ${DAILY_DUAS.length}` : topic}
+                  </Text>
+                </Animated.View>
+              </MotionPressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+    </View>
+  );
+}
 
-  const renderItem = useCallback(
+type ListProps = {
+  saved: ReadonlySet<string>;
+  toggle: (id: string) => void;
+  open: (reading: Reading) => void;
+};
+const DuaRow = memo(function DuaListRow({
+  item,
+  saved,
+  toggle,
+  read,
+  reveal,
+}: {
+  reveal?: SharedValue<number>;
+  item: DailyDua;
+  saved: boolean;
+  toggle: (id: string) => void;
+  read: (item: DailyDua) => void;
+}) {
+  const c = useHomeTheme();
+  const fade = useAnimatedStyle(() => ({ opacity: reveal?.value ?? 1 }));
+  return (
+    <Animated.View style={[s.row, { borderBottomColor: c.line }, fade]}>
+      <MotionPressable
+        pressedScale={0.989}
+        accessibilityLabel={`${item.title}. ${item.arabic}`}
+        accessibilityHint="Read with Hindi pronunciation and meaning"
+        onPress={() => read(item)}
+        style={s.entry}
+      >
+        <View style={s.titleBlock}>
+          <Text style={[s.name, { color: c.ink }]}>{item.title}</Text>
+          <Text style={[s.source, { color: c.muted }]}>{item.source}</Text>
+        </View>
+        <Text style={[s.arabic, { color: c.accent }]}>{item.arabic}</Text>
+      </MotionPressable>
+      <View style={s.save}>
+        <SaveDua dua={item} saved={saved} toggle={toggle} />
+      </View>
+    </Animated.View>
+  );
+});
+
+function useDuaRows(
+  items: DailyDua[],
+  { open, saved, toggle }: ListProps,
+  reveal?: SharedValue<number>,
+) {
+  const read = useCallback(
+    (item: DailyDua) => {
+      const start = items.indexOf(item);
+      if (start >= 0) open({ collection: items, start });
+    },
+    [items, open],
+  );
+  return useCallback(
     ({ item }: { item: DailyDua }) => (
       <DuaRow
         item={item}
-        showTransliteration={showTransliteration}
-        showMeaning={showMeaning}
-        styles={styles}
+        saved={saved.has(item.id)}
+        toggle={toggle}
+        read={read}
+        reveal={reveal}
       />
     ),
-    [showTransliteration, showMeaning, styles],
-  );
-
-  const keyExtractor = useCallback((item: DailyDua) => item.id, []);
-
-  const onDidDismiss = useTrueSheetOpenSync(sheetRef, settingsOpen, () => setSettingsOpen(false));
-
-  return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={{ paddingHorizontal: spacing.md }}>
-        <ToolsSubheader title="Daily duas" subtitle="Essential supplications · same reading style as Quran" />
-      </View>
-      <FlatList
-        data={DAILY_DUAS}
-        keyExtractor={keyExtractor}
-        renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={8}
-        windowSize={7}
-        removeClippedSubviews
-      />
-
-      <View style={[styles.fabWrap, { bottom: Math.max(insets.bottom, spacing.md) + spacing.lg }]}>
-        <IconButton
-          variant="solid"
-          size="lg"
-          accessibilityLabel="Open dua display settings"
-          onPress={() => setSettingsOpen(true)}
-          icon={<Settings size={22} color={c.onPrimaryContainer} strokeWidth={2.2} />}
-        />
-      </View>
-
-      <TrueSheet
-        ref={sheetRef}
-        name="daily-duas-settings"
-        detents={['auto']}
-        cornerRadius={radius.md + 14}
-        backgroundColor={c.surface}
-        dimmed
-        grabber={false}
-        draggable
-        dismissible
-        onDidDismiss={onDidDismiss}>
-        <View style={styles.sheet}>
-          <View style={[styles.sheetHandle, { backgroundColor: c.surfaceContainerHighest }]} />
-          <View style={styles.sheetHeader}>
-            <SazdaText variant="headlineMedium" color="primary" style={styles.sheetTitle}>
-              Display settings
-            </SazdaText>
-            <Pressable
-              onPress={() => void sheetRef.current?.dismiss()}
-              style={styles.sheetCloseHit}
-              accessibilityRole="button"
-              accessibilityLabel="Close settings">
-              <X size={24} color={c.primary} strokeWidth={2.2} />
-            </Pressable>
-          </View>
-          <SazdaText variant="bodyMedium" color="onSurfaceVariant" style={styles.sheetSubtitle}>
-            Choose what appears under the Arabic.
-          </SazdaText>
-
-          <View style={styles.toggleRow}>
-            <View style={styles.toggleLeft}>
-              <View style={styles.toggleIcon}>
-                <Languages size={18} color={c.onSurfaceVariant} strokeWidth={2.2} />
-              </View>
-              <View style={styles.toggleLabels}>
-                <SazdaText variant="bodyMedium" color="onSurface">
-                  Show transliteration (Hindi)
-                </SazdaText>
-                <SazdaText variant="caption" color="onSurfaceVariant" style={styles.toggleHint}>
-                  Devanagari-style reading help under the Arabic.
-                </SazdaText>
-              </View>
-            </View>
-            <Switch
-              value={showTransliteration}
-              onValueChange={setShowTransliteration}
-              trackColor={{ false: c.outlineVariant, true: c.primaryContainer }}
-              thumbColor={showTransliteration ? c.secondaryContainer : c.surfaceContainerHighest}
-              style={styles.toggleSwitch}
-            />
-          </View>
-
-          <View style={styles.toggleRow}>
-            <View style={styles.toggleLeft}>
-              <View style={styles.toggleIcon}>
-                <BookOpenText size={18} color={c.onSurfaceVariant} strokeWidth={2.2} />
-              </View>
-              <View style={styles.toggleLabels}>
-                <SazdaText variant="bodyMedium" color="onSurface">
-                  Show meaning (Hindi)
-                </SazdaText>
-                <SazdaText variant="caption" color="onSurfaceVariant" style={styles.toggleHint}>
-                  Short explanation under the Arabic.
-                </SazdaText>
-              </View>
-            </View>
-            <Switch
-              value={showMeaning}
-              onValueChange={setShowMeaning}
-              trackColor={{ false: c.outlineVariant, true: c.primaryContainer }}
-              thumbColor={showMeaning ? c.secondaryContainer : c.surfaceContainerHighest}
-              style={styles.toggleSwitch}
-            />
-          </View>
-        </View>
-      </TrueSheet>
-    </SafeAreaView>
+    [saved, toggle, read, reveal],
   );
 }
+function Empty({ search = false }: { search?: boolean }) {
+  const c = useHomeTheme();
+  const Icon = search ? Search : Bookmark;
+  return (
+    <View style={s.empty}>
+      <Icon size={32} color={c.gold} />
+      <Text style={[s.name, { color: c.ink }]}>
+        {search ? 'No duas found' : 'No saved duas yet'}
+      </Text>
+      <Text style={[s.help, { color: c.muted }]}>
+        {search
+          ? 'Try another word or a verse number.'
+          : 'Tap the bookmark beside a dua to keep it here.'}
+      </Text>
+    </View>
+  );
+}
+
+const Library = memo(function DuaLibrary(props: ListProps) {
+  const [filter, setFilter] = useState<DuaFilter>('All');
+  const items = useMemo(
+    () => filterDuas(filter, props.saved),
+    [filter, props.saved],
+  );
+  // Only a category change fades the list. Scroll recycling, saving and
+  // typing never replay an entrance or change a row's measured size.
+  const reveal = useSharedValue(1);
+  const previous = useRef(filter);
+  const renderItem = useDuaRows(items, props, reveal);
+  const scroll = useSharedValue(0);
+  const reduced = useReducedMotion();
+  useLayoutEffect(() => {
+    if (previous.current === filter) return;
+    previous.current = filter;
+    if (reduced) return;
+    reveal.value = 0.25;
+    reveal.value = withTiming(1, { duration: 165 });
+  }, [filter, reduced, reveal]);
+  const onScroll = useAnimatedScrollHandler(event => {
+    if (!reduced)
+      scroll.value = Math.min(260, Math.max(0, event.contentOffset.y));
+  });
+  const header = useMemo(
+    () => (
+      <>
+        <Featured open={props.open} scroll={scroll} />
+        <Topics filter={filter} select={setFilter} />
+      </>
+    ),
+    [props.open, scroll, filter],
+  );
+  return (
+    <Animated.FlatList
+      data={items}
+      renderItem={renderItem}
+      keyExtractor={keyFor}
+      ListHeaderComponent={header}
+      ListEmptyComponent={<Empty />}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
+      itemLayoutAnimation={filter === 'Saved' && !reduced ? settle : undefined}
+      removeClippedSubviews={false}
+      initialNumToRender={2}
+      maxToRenderPerBatch={3}
+      windowSize={3}
+      overScrollMode="never"
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={s.list}
+    />
+  );
+});
+
+function SearchPanel({ close, ...props }: ListProps & { close: () => void }) {
+  const c = useHomeTheme();
+  const reduced = useReducedMotion();
+  const [query, setQuery] = useState('');
+  const items = useMemo(() => searchDuas(query), [query]);
+  const renderItem = useDuaRows(items, props);
+  usePreventRemove(Platform.OS === 'ios', close);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const results = useRef<Animated.FlatList<DailyDua>>(null);
+  useFocusEffect(
+    useCallback(() => {
+      const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+        close();
+        return true;
+      });
+      return () => listener.remove();
+    }, [close]),
+  );
+  const change = (value: string) => {
+    results.current?.scrollToOffset({ offset: 0, animated: false });
+    setQuery(value);
+  };
+  return (
+    <Animated.View
+      entering={reduced ? undefined : enter}
+      exiting={reduced ? undefined : leave}
+      style={[StyleSheet.absoluteFill, { backgroundColor: c.paper }]}
+    >
+      <KeyboardAvoidingView
+        style={s.fill}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={[hero.top, s.bar]}>
+          <MotionPressable
+            style={s.hit}
+            accessibilityLabel="Close search"
+            onPress={close}
+          >
+            <ArrowLeft size={22} color={sky.ink} />
+          </MotionPressable>
+          <View style={s.search}>
+            <TextInput
+              ref={field}
+              value={query}
+              onChangeText={change}
+              autoFocus
+              autoCorrect={false}
+              returnKeyType="search"
+              placeholder="Search all duas"
+              accessibilityLabel="Search all duas"
+              placeholderTextColor={sky.muted}
+              style={s.field}
+            />
+            <MotionPressable
+              accessibilityLabel="Clear search"
+              disabled={!query}
+              style={[s.hit, !query && s.hidden]}
+              onPress={() => {
+                change('');
+                field.current?.focus();
+              }}
+            >
+              <X size={19} color={sky.ink} />
+            </MotionPressable>
+          </View>
+        </View>
+        <Animated.FlatList
+          ref={results}
+          data={items}
+          renderItem={renderItem}
+          keyExtractor={keyFor}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          ListEmptyComponent={<Empty search />}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={6}
+          windowSize={5}
+          removeClippedSubviews={false}
+          contentContainerStyle={s.results}
+        />
+      </KeyboardAvoidingView>
+    </Animated.View>
+  );
+}
+
+function decodeSaved(value?: string) {
+  return new Set(value ? value.split(',') : []);
+}
+export function DailyDuasScreen() {
+  const nav = useNavigation();
+  const c = useHomeTheme();
+  const { top, left, right } = useSafeAreaInsets();
+  const [search, setSearch] = useState(false);
+  const [reading, setReading] = useState<Reading | null>(null);
+  const [ids, writeIds] = useMMKVString(accountStorageKey('sazda-duas'), mmkv);
+  const saved = useMemo(() => decodeSaved(ids), [ids]);
+  const toggle = useCallback(
+    (id: string) => {
+      writeIds(value => {
+        const next = decodeSaved(value);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next.size ? Array.from(next).join(',') : undefined;
+      });
+    },
+    [writeIds],
+  );
+  const open = useCallback((next: Reading) => {
+    Keyboard.dismiss();
+    setReading(next);
+  }, []);
+  const closeSearch = useCallback(() => {
+    Keyboard.dismiss();
+    setSearch(false);
+  }, []);
+  return (
+    <View
+      style={[
+        hero.top,
+        s.fill,
+        { paddingTop: top + 4, paddingLeft: left, paddingRight: right },
+      ]}
+    >
+      <FocusedStatusBar barStyle="light-content" />
+      <View style={s.fill}>
+        <View
+          pointerEvents={search ? 'none' : 'auto'}
+          importantForAccessibility={search ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={search}
+          style={[s.fill, { backgroundColor: c.paper }]}
+        >
+          <View style={[hero.top, s.bar, s.cap]}>
+            <MotionPressable
+              style={s.hit}
+              accessibilityLabel="Back to Tools"
+              onPress={() => nav.goBack()}
+            >
+              <ArrowLeft size={22} color={sky.ink} />
+            </MotionPressable>
+            <Text accessibilityRole="header" style={s.heading}>
+              Daily duas
+            </Text>
+            <MotionPressable
+              style={s.hit}
+              accessibilityLabel="Search duas"
+              onPress={() => setSearch(true)}
+            >
+              <Search size={21} color={sky.ink} />
+            </MotionPressable>
+          </View>
+          <Library open={open} saved={saved} toggle={toggle} />
+        </View>
+        {search && (
+          <SearchPanel
+            open={open}
+            saved={saved}
+            toggle={toggle}
+            close={closeSearch}
+          />
+        )}
+        {reading && (
+          <DuaReader
+            reading={reading}
+            saved={saved}
+            toggle={toggle}
+            close={() => setReading(null)}
+          />
+        )}
+      </View>
+    </View>
+  );
+}
+const bold = getFontConfig(fontFamilies.body, '700');
+const regular = getFontConfig(fontFamilies.body, '500');
+const headline = getFontConfig(fontFamilies.headline, '800');
+const s = StyleSheet.create({
+  fill: { flex: 1 },
+  cap: { marginBottom: -1, zIndex: 1 },
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 13,
+    minHeight: 60,
+    paddingVertical: 5,
+  },
+  hit: {
+    width: 46,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heading: {
+    ...headline,
+    color: sky.ink,
+    fontSize: 22,
+    includeFontPadding: false,
+    flexShrink: 1,
+    textAlign: 'center',
+  },
+  scene: { paddingTop: 12, paddingBottom: 24 },
+  shrink: { flexShrink: 1 },
+  feature: {
+    ...headline,
+    color: sky.ink,
+    fontSize: 28,
+    letterSpacing: -0.4,
+    includeFontPadding: false,
+  },
+  small: { fontSize: 23 },
+  read: { marginTop: 16, paddingHorizontal: 16 },
+  paper: { paddingHorizontal: 0 },
+  filters: { paddingHorizontal: 18, gap: 8, paddingTop: 18, paddingBottom: 5 },
+  chip: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    borderRadius: 24,
+  },
+  chipText: { ...bold, fontSize: 14, includeFontPadding: false },
+  list: { paddingBottom: 26 },
+  results: { paddingTop: 5, paddingBottom: 26 },
+  row: {
+    maxWidth: 640,
+    width: '90%',
+    alignSelf: 'center',
+    borderBottomWidth: 1,
+  },
+  entry: { paddingVertical: 18 },
+  titleBlock: { paddingRight: 48, gap: 4 },
+  name: { ...headline, fontSize: 17, includeFontPadding: false },
+  source: { ...regular, fontSize: 12, lineHeight: 18 },
+  arabic: {
+    ...getFontConfig(fontFamilies.arabic, '400'),
+    textAlign: 'right',
+    writingDirection: 'rtl',
+    fontSize: 25,
+    lineHeight: 45,
+    marginTop: 7,
+  },
+  save: { position: 'absolute', right: -10, top: 12 },
+  empty: { alignItems: 'center', padding: 36, gap: 10 },
+  help: { ...regular, fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  search: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: sky.surface,
+    borderRadius: 23,
+    borderColor: sky.line,
+    borderWidth: 1,
+    marginLeft: 6,
+  },
+  field: {
+    ...regular,
+    fontSize: 16,
+    color: sky.ink,
+    flex: 1,
+    paddingVertical: 7,
+    paddingLeft: 16,
+    minHeight: 44,
+  },
+  hidden: { opacity: 0 },
+});

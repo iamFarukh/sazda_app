@@ -13,6 +13,10 @@ export type ZakatCycle = {
   totalZakatPaise: number;
   /** Optional: zakatable wealth used for 2.5% (paise). */
   zakatableWealthPaise: number | null;
+  /** User-entered assessment threshold. Older records may not have one. */
+  nisabPaise?: number | null;
+  /** A blank target is distinct from a confirmed zero assessment. */
+  targetSet?: boolean;
   notes: string;
   archived: boolean;
   createdAtMs: number;
@@ -40,7 +44,10 @@ export type ZakatDerivedCycle = {
   progress01: number;
 };
 
-export type ZakatCategoryBreakdown = { category: ZakatPaymentCategory; totalPaise: number };
+export type ZakatCategoryBreakdown = {
+  category: ZakatPaymentCategory;
+  totalPaise: number;
+};
 
 export type ZakatInsights = {
   byCategory: ZakatCategoryBreakdown[];

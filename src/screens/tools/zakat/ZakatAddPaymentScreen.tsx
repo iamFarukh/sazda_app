@@ -1,202 +1,269 @@
-import { useMemo, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useHeaderHeight } from '@react-navigation/elements';
-import { TextInput } from '../../../components/atoms/TextInput/TextInput';
+import { useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import { useRoute, type RouteProp } from '@react-navigation/native';
+import { Check, Trash2 } from 'lucide-react-native';
+import { useZakatStore } from '../../../store/zakatStore';
+import { useAuthStore } from '../../../store/authStore';
+import { AppAlert } from '../../../components/organisms/AppAlert/AppAlert';
+import { hapticSuccess } from '../../../utils/appHaptics';
+import type { ToolsStackParamList } from '../../../navigation/types';
 import {
   formatInrPaise,
-  parseRupeesInput,
-  rupeesToPaise,
+  parsePaise,
+  paiseInput,
+  PAYMENT_CATEGORY_LABEL,
+  PAYMENT_CATEGORIES,
+  paymentError,
+  hasZakatTarget,
+  localDate,
+  prettyDate,
+  type ZakatPaymentCategory,
 } from '../../../features/zakat';
-import { PAYMENT_CATEGORIES, PAYMENT_CATEGORY_LABEL } from '../../../features/zakat/uiLabels';
-import type { ZakatPaymentCategory } from '../../../features/zakat/types';
-import type { ToolsStackParamList } from '../../../navigation/types';
-import { useZakatStore } from '../../../store/zakatStore';
-import { radius } from '../../../theme/radius';
-import { spacing } from '../../../theme/spacing';
-import { fontFamilies } from '../../../theme/typography';
-import { useThemePalette } from '../../../theme/useThemePalette';
-import { AppAlert } from '../../../components/organisms/AppAlert/AppAlert';
-
-type Nav = NativeStackNavigationProp<ToolsStackParamList, 'ZakatAddPayment'>;
-type R = RouteProp<ToolsStackParamList, 'ZakatAddPayment'>;
+import {
+  Button,
+  Choice,
+  Field,
+  Label,
+  Money,
+  Missing,
+  Page,
+  z,
+  useNav,
+  useLedger,
+  useActiveCycle,
+  useHomeTheme,
+} from './ZakatUI';
+import { DateField } from './DateField';
 
 export function ZakatAddPaymentScreen() {
-  const navigation = useNavigation<Nav>();
-  const route = useRoute<R>();
-  const headerHeight = useHeaderHeight();
-  const { colors: c } = useThemePalette();
-
-  const addPayment = useZakatStore(s => s.addPayment);
-  const activeCycleId = useZakatStore(s => s.activeCycleId);
-  const cyclesById = useZakatStore(s => s.cyclesById);
-
-  const cycleId = route.params?.cycleId ?? activeCycleId ?? '';
-  const cycle = cyclesById[cycleId];
-
-  const [rawAmount, setRawAmount] = useState('');
-  const [category, setCategory] = useState<ZakatPaymentCategory>('masjid');
-  const [note, setNote] = useState('');
-  const [paidDay, setPaidDay] = useState(() => new Date().toISOString().slice(0, 10));
-
-  const rupees = useMemo(() => parseRupeesInput(rawAmount), [rawAmount]);
-  const paise = rupees != null ? rupeesToPaise(rupees) : null;
-
-  const save = () => {
-    if (!cycle) {
-      AppAlert.show('No cycle', 'Select a zakat cycle first.', undefined, { variant: 'info' });
-      return;
+  const nav = useNav();
+  const params =
+    useRoute<RouteProp<ToolsStackParamList, 'ZakatAddPayment'>>().params;
+  const active = useActiveCycle();
+  const id = useRef(params?.cycleId ?? active?.id).current;
+  const { cycle, balance } = useLedger(id);
+  const uid = useAuthStore(st => st.firebaseUser?.uid ?? null);
+  const paymentId = params?.paymentId;
+  const existing = useZakatStore(s =>
+    paymentId ? s.paymentsById[paymentId] : undefined,
+  );
+  const original = useRef(existing).current;
+  const [raw, setRaw] = useState(
+    original ? paiseInput(original.amountPaise) : '',
+  );
+  const [date, setDate] = useState(original?.paidAtIso ?? localDate());
+  const [category, setCategory] = useState<ZakatPaymentCategory | undefined>(
+    original?.category,
+  );
+  const [note, setNote] = useState(original?.note ?? '');
+  const [error, setError] = useState('');
+  const saved = useRef(false);
+  const c = useHomeTheme();
+  const title = paymentId ? 'Edit payment' : 'Record payment';
+  if (
+    !cycle ||
+    !id ||
+    !balance ||
+    cycle.archived ||
+    (paymentId && (!existing || existing.cycleId !== id))
+  )
+    return <Missing title={title} />;
+  const target = cycle.totalZakatPaise;
+  const assessed = hasZakatTarget(cycle);
+  const available = target - balance.paidPaise + (original?.amountPaise ?? 0);
+  const amount = parsePaise(raw);
+  const after = available - (amount ?? 0);
+  const outside =
+    date < cycle.startDateIso ||
+    (!!cycle.endDateIso && date > cycle.endDateIso);
+  function current() {
+    const state = useZakatStore.getState();
+    if (saved.current) return false;
+    if (
+      !id ||
+      !state.cyclesById[id] ||
+      state.cyclesById[id].archived ||
+      (paymentId &&
+        (!original ||
+          state.paymentsById[paymentId]?.updatedAtMs !== original.updatedAtMs))
+    ) {
+      AppAlert.show(
+        'Record changed',
+        'Reopen the payment to see the latest version.',
+      );
+      return false;
     }
-    if (paise == null) {
-      AppAlert.show('Amount', 'Enter a valid amount in ₹.', undefined, { variant: 'info' });
-      return;
-    }
-    const res = addPayment({
+    return true;
+  }
+  function save() {
+    if (!cycle || !current()) return;
+    if (!amount)
+      return setError(
+        'Enter an amount greater than zero, with up to two decimal places.',
+      );
+    if (!category) return setError('Choose who received this payment.');
+    const input = {
       cycleId: cycle.id,
-      amountPaise: paise,
+      amountPaise: amount,
       category,
-      paidAtIso: paidDay,
+      paidAtIso: date,
       note,
-    });
-    if (!res.ok) {
-      AppAlert.show('Cannot save', res.error, undefined, { variant: 'destructive' });
-      return;
-    }
-    navigation.goBack();
-  };
-
+    };
+    const issue = paymentError(cycle, input);
+    if (issue) return setError(issue);
+    const commit = () => {
+      if (!current()) return;
+      const state = useZakatStore.getState();
+      const result = paymentId
+        ? state.updatePayment(paymentId, input)
+        : state.addPayment(input);
+      if (!result.ok) return setError(result.error);
+      saved.current = true;
+      hapticSuccess();
+      nav.goBack();
+    };
+    const warnings = [];
+    if (assessed && after < 0)
+      warnings.push(
+        'Payments will exceed this target by ' + formatInrPaise(-after) + '.',
+      );
+    if (outside) warnings.push('The payment date is outside this cycle.');
+    if (warnings.length)
+      AppAlert.show(
+        'Record in ' + cycle.label + '?',
+        warnings.join(' '),
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Save record', onPress: commit },
+        ],
+        { variant: 'info' },
+      );
+    else commit();
+  }
+  function remove() {
+    if (!original) return;
+    AppAlert.show(
+      'Delete payment?',
+      formatInrPaise(original.amountPaise) +
+        ' on ' +
+        prettyDate(original.paidAtIso) +
+        ' will be removed and the balance recalculated.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            if (!current()) return;
+            saved.current = true;
+            useZakatStore.getState().deletePayment(original.id, uid);
+            nav.goBack();
+          },
+        },
+      ],
+      { variant: 'destructive' },
+    );
+  }
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: c.surface }]} edges={['bottom']}>
-      <KeyboardAvoidingView
-        style={styles.safe}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 0}>
-        <ScrollView
-          contentContainerStyle={[styles.pad, { flexGrow: 1 }]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
-          <Text style={[styles.title, { color: c.primary }]}>Add payment</Text>
-          {cycle ? (
-            <Text style={[styles.sub, { color: c.onSurfaceVariant }]}>
-              {cycle.label} · amounts in ₹
-            </Text>
-          ) : (
-            <Text style={[styles.err, { color: c.error }]}>No cycle selected.</Text>
-          )}
-
-          <Text style={[styles.label, { color: c.onSurfaceVariant }]}>Amount (₹)</Text>
-          <TextInput
-            value={rawAmount}
-            onChangeText={setRawAmount}
-            placeholder="e.g. 5000"
-            keyboardType="decimal-pad"
-            containerStyle={styles.input}
+    <Page
+      title={title}
+      hero={
+        <View style={z.tight}>
+          <Text style={z.kicker}>{cycle.label}</Text>
+          <Money
+            hero
+            amount={assessed ? balance.remainingPaise : balance.paidPaise}
           />
-          {paise != null ? (
-            <Text style={[styles.preview, { color: c.onSurfaceVariant }]}>
-              {formatInrPaise(paise)}
-            </Text>
-          ) : null}
-
-          <Text style={[styles.label, { color: c.onSurfaceVariant }]}>Category</Text>
-          <View style={styles.catRow}>
-            {PAYMENT_CATEGORIES.map(cat => (
-              <Pressable
-                key={cat}
-                onPress={() => setCategory(cat)}
-                style={[
-                  styles.catChip,
-                  {
-                    backgroundColor:
-                      category === cat ? c.primaryContainer : c.surfaceContainerLow,
-                    borderColor: category === cat ? c.primary : c.outlineVariant,
-                  },
-                ]}>
-                <Text
-                  style={[
-                    styles.catChipText,
-                    { color: category === cat ? c.onPrimary : c.onSurface },
-                  ]}>
-                  {PAYMENT_CATEGORY_LABEL[cat]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-
-          <Text style={[styles.label, { color: c.onSurfaceVariant }]}>Date (YYYY-MM-DD)</Text>
-          <TextInput
-            value={paidDay}
-            onChangeText={setPaidDay}
-            placeholder="2026-04-04"
-            containerStyle={styles.input}
+          <Text style={z.detail}>
+            {assessed
+              ? 'Current balance to pay'
+              : 'Recorded so far · No target yet'}
+          </Text>
+        </View>
+      }
+    >
+      <Field
+        label="Amount paid"
+        money
+        value={raw}
+        onChangeText={v => {
+          setRaw(v);
+          setError('');
+        }}
+      />
+      {available > 0 && (
+        <View style={z.choices}>
+          <Choice
+            label={
+              (original ? 'Replace with ' : 'Full balance · ') +
+              formatInrPaise(available)
+            }
+            selected={amount === available}
+            onPress={() => {
+              setRaw(paiseInput(available));
+              setError('');
+            }}
           />
-
-          <Text style={[styles.label, { color: c.onSurfaceVariant }]}>Note (optional)</Text>
-          <TextInput
-            value={note}
-            onChangeText={setNote}
-            placeholder="e.g. Masjid donation"
-            containerStyle={styles.input}
-          />
-
-          <View style={{ flex: 1 }} />
-
-          <View style={[styles.footer, { backgroundColor: c.surface }]}>
-            <Pressable
-              onPress={save}
-              disabled={!cycle}
-              style={({ pressed }) => [
-                styles.saveBtn,
-                { backgroundColor: c.primaryContainer },
-                (!cycle || pressed) && { opacity: cycle ? 0.9 : 0.4 },
-              ]}>
-              <Text style={[styles.saveBtnText, { color: c.onPrimary }]}>Save payment</Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        </View>
+      )}
+      <DateField
+        pastOnly
+        value={date}
+        label="Payment date"
+        change={value => {
+          setDate(value);
+          setError('');
+        }}
+      />
+      <View style={z.group}>
+        <Label>Recipient category</Label>
+        <View style={z.choices}>
+          {PAYMENT_CATEGORIES.map(key => (
+            <Choice
+              key={key}
+              label={PAYMENT_CATEGORY_LABEL[key]}
+              selected={category === key}
+              onPress={() => {
+                setCategory(key);
+                setError('');
+              }}
+            />
+          ))}
+        </View>
+        <Label muted>
+          Categories are for your records. Check the recipient’s eligibility
+          separately.
+        </Label>
+      </View>
+      <Field
+        label="Note (optional)"
+        value={note}
+        onChangeText={setNote}
+        placeholder="Name or reference"
+        maxLength={500}
+        multiline
+      />
+      {assessed && !!amount && (
+        <View
+          style={[
+            z.card,
+            z.line,
+            { backgroundColor: after < 0 ? c.ivory : c.soft },
+          ]}
+        >
+          <Label>{after < 0 ? 'Above target' : 'Remaining after saving'}</Label>
+          <Money amount={Math.abs(after)} />
+        </View>
+      )}
+      {!!error && <Label>{error}</Label>}
+      <Button
+        icon={Check}
+        label={paymentId ? 'Save changes' : 'Save payment record'}
+        onPress={save}
+      />
+      {original && (
+        <Button danger icon={Trash2} label="Delete payment" onPress={remove} />
+      )}
+    </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  body: { flex: 1 },
-  pad: { padding: spacing.lg, paddingBottom: spacing.lg, gap: spacing.md },
-  title: { fontFamily: fontFamilies.headline, fontSize: 24, fontWeight: '800' },
-  sub: { fontSize: 14, fontWeight: '600' },
-  err: { fontSize: 14, fontWeight: '700' },
-  label: { fontSize: 11, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase' },
-  input: { marginTop: 4 },
-  preview: { fontSize: 13, fontWeight: '600' },
-  catRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  catChip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.full,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  catChipText: { fontSize: 13, fontWeight: '700' },
-  footer: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.lg,
-  },
-  saveBtn: {
-    minHeight: 50,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  saveBtnText: { fontSize: 16, fontWeight: '800' },
-});

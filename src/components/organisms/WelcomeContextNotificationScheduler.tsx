@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { useQuery } from '@tanstack/react-query';
 import notifee, { AuthorizationStatus } from '@notifee/react-native';
 import { usePrayerCalculation } from '../../store/prayerLocationStore';
+import { prayerDayQuery } from '../../services/prayerTimesApi';
 import {
-  prayerDayQuery,
-  type PrayerTimingsDay,
-} from '../../services/prayerTimesApi';
-import { computePrayerHeroState } from '../../utils/prayerSchedule';
+  computePrayerHeroState,
+  parseTimeOnLocalDay,
+} from '../../utils/prayerSchedule';
 import { useSimpleGeolocation } from '../../hooks/useSimpleGeolocation';
 import { useAdhanSettingsStore } from '../../store/adhanSettingsStore';
 import { useNotificationOnboardingStore } from '../../store/notificationOnboardingStore';
@@ -23,186 +23,119 @@ const WELCOME_DELAY_MAX_MS = 10000;
  * local notification 5–10s later with live prayer / makruh state at fire time.
  */
 export function WelcomeContextNotificationScheduler() {
-  const { coords } = useSimpleGeolocation();
-  const [tick, setTick] = useState(Date.now);
-  const [dateKey, setDateKey] = useState(() => dayjs().format('DD-MM-YYYY'));
-
-  const masterEnabled = useAdhanSettingsStore(s => s.masterEnabled);
-  const pendingWelcome = useNotificationOnboardingStore(
+  const master = useAdhanSettingsStore(s => s.masterEnabled);
+  const pending = useNotificationOnboardingStore(
     s => s.pendingWelcomeContextNotification,
   );
-  const setPendingWelcome = useNotificationOnboardingStore(
-    s => s.setPendingWelcomeContextNotification,
-  );
-  const hasSentWelcome = useWelcomeNotificationStore(
+  const sent = useWelcomeNotificationStore(
     s => s.hasSentWelcomeContextNotification,
   );
-  const markWelcomeSent = useWelcomeNotificationStore(
-    s => s.markWelcomeContextSent,
-  );
-
-  const prevMasterRef = useRef<boolean | null>(null);
-  const masterFlipRef = useRef(false);
-  const inFlightRef = useRef(false);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const dataRef = useRef<{
-    today: PrayerTimingsDay | null;
-    tomorrow: PrayerTimingsDay | null;
-    yesterday: PrayerTimingsDay | null;
-    nowBeforeFajr: boolean;
-  }>({ today: null, tomorrow: null, yesterday: null, nowBeforeFajr: false });
-
-  useEffect(
-    () => () => {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-        timeoutRef.current = null;
-      }
-    },
-    [],
-  );
-
+  const previous = useRef(master);
   useEffect(() => {
-    if (hasSentWelcome) return;
-    const id = setInterval(() => {
-      setTick(Date.now());
-      const d = dayjs().format('DD-MM-YYYY');
-      setDateKey(prev => (d !== prev ? d : prev));
-    }, 15_000);
-    return () => clearInterval(id);
-  }, [hasSentWelcome]);
+    if (previous.current !== master && !sent) {
+      useNotificationOnboardingStore
+        .getState()
+        .setPendingWelcomeContextNotification(master);
+    }
+    previous.current = master;
+  }, [master, sent]);
+  // Don't mount query observers (or their timers) until there is a request.
+  return master && pending && !sent ? <PendingWelcome /> : null;
+}
 
-  const tomorrowKey = dayjs(tick).add(1, 'day').format('DD-MM-YYYY');
-  const yesterdayKey = dayjs(tick).subtract(1, 'day').format('DD-MM-YYYY');
-
-  const enabled = !!coords && !hasSentWelcome && masterEnabled;
-
+function PendingWelcome() {
+  const { coords } = useSimpleGeolocation();
   const calc = usePrayerCalculation();
-  const todayQuery = useQuery(prayerDayQuery(coords, dateKey, calc, enabled));
-  const tomorrowQuery = useQuery(
-    prayerDayQuery(coords, tomorrowKey, calc, enabled),
-  );
-
-  const nowBeforeFajr = useMemo(() => {
-    if (!todayQuery.data) return false;
-    const day0 = new Date();
-    day0.setHours(0, 0, 0, 0);
-    const match = todayQuery.data.Fajr.match(/(\d{1,2}):(\d{2})/);
-    const h = match
-      ? Number(match[1])
-      : Number(todayQuery.data.Fajr.split(':')[0]);
-    const m = match
-      ? Number(match[2])
-      : Number(todayQuery.data.Fajr.split(':')[1]);
-    const fajr = new Date(day0);
-    fajr.setHours(h, m, 0, 0);
-    return tick >= 0 && Date.now() < fajr.getTime();
-  }, [todayQuery.data, tick]);
-
-  const yesterdayQuery = useQuery(
-    prayerDayQuery(coords, yesterdayKey, calc, enabled && nowBeforeFajr),
-  );
-
-  const todayData = todayQuery.data ?? null;
-  const tomorrowData = tomorrowQuery.data ?? null;
-  const yesterdayData = yesterdayQuery.data ?? null;
-  const yesterdayPending = yesterdayQuery.isPending;
-
-  dataRef.current = {
-    today: todayData,
-    tomorrow: tomorrowData,
-    yesterday: yesterdayData,
-    nowBeforeFajr,
-  };
-
+  const [date, setDate] = useState(() => dayjs().startOf('day'));
   useEffect(() => {
-    if (prevMasterRef.current === null) {
-      prevMasterRef.current = masterEnabled;
-      return;
-    }
-    if (!prevMasterRef.current && masterEnabled) {
-      masterFlipRef.current = true;
-    }
-    prevMasterRef.current = masterEnabled;
-  }, [masterEnabled]);
+    const midnight = setTimeout(
+      () => setDate(dayjs().startOf('day')),
+      Math.max(1, date.add(1, 'day').valueOf() - Date.now()),
+    );
+    return () => clearTimeout(midnight);
+  }, [date]);
 
-  const dataReady = Boolean(
-    todayData && tomorrowData && (!nowBeforeFajr || !yesterdayPending),
+  const today = useQuery(
+    prayerDayQuery(coords, date.format('DD-MM-YYYY'), calc),
+  ).data;
+  const tomorrow = useQuery(
+    prayerDayQuery(coords, date.add(1, 'day').format('DD-MM-YYYY'), calc),
+  ).data;
+  const beforeFajr =
+    !!today &&
+    Date.now() < parseTimeOnLocalDay(today.Fajr, date.toDate()).getTime();
+  const previous = useQuery(
+    prayerDayQuery(
+      coords,
+      date.subtract(1, 'day').format('DD-MM-YYYY'),
+      calc,
+      beforeFajr,
+    ),
   );
-
+  const yesterday = beforeFajr ? previous.data : null;
+  const waiting = beforeFajr && previous.isPending;
   useEffect(() => {
-    if (hasSentWelcome || !dataReady || !masterEnabled) return;
-    if (inFlightRef.current) return;
-
-    const fromModal = pendingWelcome;
-    const fromFlip = masterFlipRef.current;
-    if (!fromModal && !fromFlip) return;
-
-    inFlightRef.current = true;
-    masterFlipRef.current = false;
-    setPendingWelcome(false);
-
-    void notifee.getNotificationSettings().then(settings => {
-      const authorized =
-        settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
-        settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
-      if (!authorized) {
-        inFlightRef.current = false;
-        return;
-      }
-
-      const delayMs =
-        WELCOME_DELAY_MIN_MS +
-        Math.floor(
-          Math.random() * (WELCOME_DELAY_MAX_MS - WELCOME_DELAY_MIN_MS),
-        );
-
-      timeoutRef.current = setTimeout(async () => {
-        timeoutRef.current = null;
-        if (
-          useWelcomeNotificationStore.getState()
-            .hasSentWelcomeContextNotification
-        ) {
-          inFlightRef.current = false;
+    if (!today || !tomorrow || waiting) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = () =>
+      useNotificationOnboardingStore
+        .getState()
+        .setPendingWelcomeContextNotification(false);
+    notifee
+      .getNotificationSettings()
+      .then(settings => {
+        if (cancelled) return;
+        const authorized =
+          settings.authorizationStatus === AuthorizationStatus.AUTHORIZED ||
+          settings.authorizationStatus === AuthorizationStatus.PROVISIONAL;
+        if (!authorized) {
+          finish();
           return;
         }
-        try {
-          const {
-            today,
-            tomorrow,
-            yesterday,
-            nowBeforeFajr: nb,
-          } = dataRef.current;
-          if (!today || !tomorrow) {
-            inFlightRef.current = false;
+        const delay =
+          WELCOME_DELAY_MIN_MS +
+          Math.floor(
+            Math.random() * (WELCOME_DELAY_MAX_MS - WELCOME_DELAY_MIN_MS),
+          );
+        timer = setTimeout(async () => {
+          if (
+            cancelled ||
+            !useAdhanSettingsStore.getState().masterEnabled ||
+            useWelcomeNotificationStore.getState()
+              .hasSentWelcomeContextNotification
+          )
+            return;
+          const now = new Date();
+          if (!date.isSame(now, 'day')) {
+            setDate(dayjs(now).startOf('day'));
             return;
           }
-          const y = nb && yesterday ? yesterday : null;
-          const freshHero = computePrayerHeroState(
-            new Date(),
-            today,
-            tomorrow,
-            y,
-          );
-          const payload = buildWelcomeContextNotificationPayload(freshHero);
-          await displayWelcomeContextNotification(payload);
-        } catch {
-          /* notifee / native */
-        } finally {
-          markWelcomeSent();
-          inFlightRef.current = false;
-        }
-      }, delayMs);
-    });
-  }, [
-    hasSentWelcome,
-    pendingWelcome,
-    masterEnabled,
-    dataReady,
-    setPendingWelcome,
-    markWelcomeSent,
-  ]);
-
+          try {
+            const hero = computePrayerHeroState(
+              now,
+              today,
+              tomorrow,
+              yesterday ?? null,
+            );
+            await displayWelcomeContextNotification(
+              buildWelcomeContextNotificationPayload(hero),
+            );
+          } catch {
+            // A native delivery failure must not repeat the welcome indefinitely.
+          } finally {
+            useWelcomeNotificationStore.getState().markWelcomeContextSent();
+            finish();
+          }
+        }, delay);
+      })
+      .catch(() => {
+        if (!cancelled) finish();
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [today, tomorrow, yesterday, waiting, date]);
   return null;
 }
